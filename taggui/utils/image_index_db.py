@@ -371,12 +371,16 @@ class ImageIndexDB:
                 continue
         return total_size
 
-    def __init__(self, directory_path: Path, *, read_only_path=None):
+    def __init__(self, directory_path: Path, *, read_only_path=None, dimension_cache_enabled: bool | None = None):
         """Initialize database for given directory."""
-        # Check if caching is enabled
-        self.enabled = settings.value('enable_dimension_cache',
-                                     defaultValue=DEFAULT_SETTINGS['enable_dimension_cache'],
-                                     type=bool)
+        if read_only_path is not None:
+            self.enabled = True
+        elif dimension_cache_enabled is not None:
+            self.enabled = dimension_cache_enabled
+        else:
+            self.enabled = settings.value('enable_dimension_cache',
+                                          defaultValue=DEFAULT_SETTINGS['enable_dimension_cache'],
+                                          type=bool)
 
         self._directory_path = Path(directory_path)
         self.db_dir = self.db_dir_path(self._directory_path)
@@ -394,7 +398,6 @@ class ImageIndexDB:
 
         self._read_only = read_only_path is not None
         if self._read_only:
-            self.enabled = True
             self.db_path = Path(read_only_path)
             # Counts read the existing index; never initialize or migrate it.
             self.conn = sqlite3.connect(

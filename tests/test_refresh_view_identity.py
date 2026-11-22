@@ -3,8 +3,65 @@ from types import SimpleNamespace
 import sys
 import threading
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'taggui'))
 from models.image_list_model import ImageListModel
+from test_generation_prompt_navigation import prompt_browser
+
+
+@pytest.mark.parametrize('prompt_browser', ['masonry', 'virtual'], indirect=True)
+def test_alt_r_snapshots_gui_settings_and_keeps_selection(prompt_browser, monkeypatch):
+    from PIL import Image
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from qt_test_helpers import pump
+    from utils.settings import settings
+
+    window, directory, _mode = prompt_browser
+    model, view = window.image_list_model, window.image_list.list_view
+    lookup_on_worker = []
+    original_value = settings.value
+
+    def record_value(key, *args, **kwargs):
+        if threading.current_thread().name.startswith('folder_refresh'):
+            lookup_on_worker.append(key)
+        return original_value(key, *args, **kwargs)
+
+    monkeypatch.setattr(settings, 'value', record_value)
+    completed = []
+    model.new_media_refresh_finished.connect(completed.append)
+    selected = view.currentIndex().data(Qt.UserRole).path
+    window.activateWindow()
+    view.setFocus()
+    pump(lambda: window.isActiveWindow()
+         and window.menu_manager.refresh_new_media_only_action.isEnabled())
+
+    def refresh(expected_count):
+        previous = len(completed)
+        QTest.keyClick(view, Qt.Key_R, Qt.AltModifier)
+        pump(lambda: len(completed) == previous + 1
+             and window._pending_new_media_refresh_state is None, seconds=15)
+        assert completed[-1]['added_count'] == expected_count
+        assert not completed[-1]['requires_full_reload']
+
+    executor = model._refresh_executor
+    try:
+        model._db.replace_directory_signatures({'': directory.stat().st_mtime})
+        refresh(0)
+        added = directory / 'new.png'
+        Image.new('RGB', (44, 32), 'blue').save(added)
+        refresh(1)
+        pump(lambda: model.get_loaded_row_for_path(added) >= 0, seconds=15)
+        refresh(0)
+        QTest.qWait(450)
+        assert not lookup_on_worker
+        assert view.currentIndex().data(Qt.UserRole).path == selected
+        assert window.image_viewer.current_media.path == selected
+    finally:
+        executor.shutdown(wait=True, cancel_futures=True)
+        if model._scan_process_executor is not None:
+            model._scan_process_executor.shutdown(wait=True, cancel_futures=True)
 
 
 def test_refresh_rebuilds_current_filter_instead_of_installing_old_pages(tmp_path):

@@ -429,7 +429,9 @@ def test_additions_refresh_does_not_read_paths_until_directory_changes(tmp_path,
 
     monkeypatch.setattr(ImageIndexDB, 'get_all_paths', record_paths)
     snapshot = dict(generation=1, filter_sql='', filter_bindings=(), loaded_pages_snapshot=(),
-                    sort_field='mtime', sort_dir='DESC', random_seed=0)
+                    sort_field='mtime', sort_dir='DESC', random_seed=0,
+                    image_suffixes=frozenset({'.png'}), repair_extensionless_images=False,
+                    dimension_cache_enabled=True)
     try:
         db.replace_directory_signatures({'': tmp_path.stat().st_mtime})
         same = model._compute_new_media_refresh_result(tmp_path, **snapshot)

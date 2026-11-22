@@ -9,6 +9,7 @@ import os
 import time
 from typing import List, Dict, Any, Optional
 from collections import Counter, deque
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import lru_cache
@@ -1407,7 +1408,7 @@ def get_changed_directory_roots(
 def scan_image_paths_in_subtrees(
     directory_path: Path,
     subtree_roots: list[str],
-    image_suffixes: set[str],
+    image_suffixes: AbstractSet[str],
     progress_callback=None,
     cooperative_yield: bool = False,
     repair_extensionless_images: bool = False,
@@ -2546,7 +2547,7 @@ class ImageListModel(QAbstractListModel):
         self,
         directory_path: Path,
         changed_roots: list[str],
-        image_suffixes: set[str],
+        image_suffixes: AbstractSet[str],
         repair_extensionless_images: bool = False,
     ) -> tuple[set[str], dict[str, float]]:
         """Discover media paths for changed subtrees, preferring a helper process."""
@@ -4712,6 +4713,9 @@ class ImageListModel(QAbstractListModel):
         sort_field: str,
         sort_dir: str,
         random_seed: int,
+        image_suffixes: frozenset[str],
+        repair_extensionless_images: bool,
+        dimension_cache_enabled: bool,
     ) -> dict[str, Any]:
         """Scan and index newly added media without touching Qt model state."""
         result: dict[str, Any] = {
@@ -4735,7 +4739,7 @@ class ImageListModel(QAbstractListModel):
         result['supported'] = True
         try:
             _trace_new_media_refresh(self, generation, 'open-index')
-            db = ImageIndexDB(directory_path)
+            db = ImageIndexDB(directory_path, dimension_cache_enabled=dimension_cache_enabled)
             _trace_new_media_refresh(self, generation, 'check-directories')
             stored_dir_mtimes = db.get_directory_signatures()
             if stored_dir_mtimes:
@@ -4752,18 +4756,6 @@ class ImageListModel(QAbstractListModel):
             cached_paths = db.get_all_paths(raise_errors=True)
             _trace_new_media_refresh(self, generation, f'group-paths count={len(cached_paths)}')
             current_rel_paths = {_normalize_relative_path(path) for path in cached_paths}
-
-            image_suffixes_string = settings.value(
-                'image_list_file_formats',
-                defaultValue=DEFAULT_SETTINGS['image_list_file_formats'],
-                type=str,
-            )
-            image_suffixes: set[str] = set(parse_image_list_formats(image_suffixes_string))
-            repair_extensionless_images = settings.value(
-                'repair_extensionless_images',
-                defaultValue=DEFAULT_SETTINGS['repair_extensionless_images'],
-                type=bool,
-            )
 
             refreshed_rel_paths, refreshed_dir_mtimes = self._scan_changed_subtrees(
                 directory_path,
@@ -4850,6 +4842,7 @@ class ImageListModel(QAbstractListModel):
             result['pages_to_reload'] = list(pages_to_reload)
 
             preloaded_pages: dict[int, list[Image]] = {}
+            _trace_new_media_refresh(self, generation, f'preload-pages count={len(pages_to_reload)}')
             for page_num in pages_to_reload:
                 page_images, _missing_rel_paths = self._load_images_from_db(
                     int(page_num),
@@ -4881,6 +4874,17 @@ class ImageListModel(QAbstractListModel):
         if self._new_media_refresh_running:
             return False
 
+        # QSettings is reentrant for distinct instances. Snapshot the shared
+        # GUI-owned instance before handing refresh work to the executor.
+        image_suffixes = frozenset(parse_image_list_formats(settings.value(
+            'image_list_file_formats', DEFAULT_SETTINGS['image_list_file_formats'], type=str,
+        )))
+        repair_extensionless_images = settings.value(
+            'repair_extensionless_images', DEFAULT_SETTINGS['repair_extensionless_images'], type=bool,
+        )
+        dimension_cache_enabled = settings.value(
+            'enable_dimension_cache', DEFAULT_SETTINGS['enable_dimension_cache'], type=bool,
+        )
         self._new_media_refresh_running = True
         self._new_media_refresh_generation += 1
         generation = int(self._new_media_refresh_generation)
@@ -4905,6 +4909,9 @@ class ImageListModel(QAbstractListModel):
                     sort_field=sort_field,
                     sort_dir=sort_dir,
                     random_seed=random_seed,
+                    image_suffixes=image_suffixes,
+                    repair_extensionless_images=repair_extensionless_images,
+                    dimension_cache_enabled=dimension_cache_enabled,
                 )
             except Exception as e:
                 result = {
