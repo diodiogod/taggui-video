@@ -277,10 +277,8 @@ class SecondaryBrowser(QObject):
     @Slot()
     def _apply_filter(self):
         try:
-            media_type = self.dock.media_type_combo_box.currentText()
-            self.proxy_image_list_model.set_media_type_filter(media_type)
             filter_ = self.dock.filter_line_edit.parse_filter_text()
-            self.proxy_image_list_model.set_filter(filter_)
+            self.dock.apply_image_filter(filter_)
             self._update_index_label(self._sel.currentIndex())
         except Exception as exc:
             print(f'[SecondaryBrowser] filter error: {exc}')

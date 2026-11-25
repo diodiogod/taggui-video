@@ -564,6 +564,7 @@ class ImageList(QDockWidget):
         }
         self._active_sort_by = ''
         self._sort_dir = 'ASC'
+        self._text_filter_selection = (None, None)
         self._skip_next_sort_activation = False
         self._max_random_seed_history = 12
         # Each `QDockWidget` needs a unique object name for saving its state.
@@ -1154,38 +1155,86 @@ class ImageList(QDockWidget):
     #         percent = int((progress / total) * 100) if total > 0 else 0
     #         self.cache_status_label.setText(f"🔥 Building cache: {progress:,} / {total:,} ({percent}%)")
 
-    @Slot()
-    def go_to_previous_image(self):
-        selection_model = self.list_view.selectionModel()
-        if selection_model is None:
-            return
-        current_index = selection_model.currentIndex()
-        if not current_index.isValid() or current_index.row() == 0:
-            return
-        previous_image_index = self.proxy_image_list_model.index(
-            current_index.row() - 1, 0)
-        selection_model.setCurrentIndex(
-            previous_image_index,
-            QItemSelectionModel.SelectionFlag.ClearAndSelect,
-        )
+    def apply_image_filter(self, filter_) -> bool:
+        """Apply the browser's filters and restore the selected file on text clear."""
+        proxy = self.proxy_image_list_model
+        source = proxy.sourceModel()
+        directory = source._directory_path
+        clearing = filter_ is None and proxy.filter is not None
+        pending = source._view_prepare_owner
+        # A pending filter can still be showing rows from the previous query.
+        if (filter_ is not None or clearing) and (pending is None or pending['reason'] != 'filter'):
+            current = self.list_view.currentIndex()
+            image = current.data(Qt.ItemDataRole.UserRole) if current.isValid() else None
+            if image is not None:
+                self._text_filter_selection = directory, image.path
+        saved_directory, saved_path = self._text_filter_selection
+        restore_path = saved_path if clearing and directory == saved_directory else None
 
-    @Slot()
-    def go_to_next_image(self):
-        selection_model = self.list_view.selectionModel()
-        if selection_model is None:
+        proxy.set_media_type_filter(self.media_type_combo_box.currentText())
+        proxy.set_filter(filter_, restore_path=restore_path)
+        if clearing:
+            self._text_filter_selection = (None, None)
+            if not source._paginated_mode:
+                row = source.get_loaded_row_for_path(restore_path) if restore_path is not None else -1
+                index = proxy.mapFromSource(source.index(row, 0))
+                if not index.isValid():
+                    index = proxy.index(0, 0)
+                self.list_view._user_click_selection_frozen_until = 0.0
+                self.list_view.setCurrentIndex(index)
+                image = index.data(Qt.ItemDataRole.UserRole) if index.isValid() else None
+                if image is not None:
+                    self._queue_in_memory_selection_restore(image)
+        return clearing
+
+    def navigate_relative(self, offset: int):
+        """Step in the active order, including across a paginated window."""
+        view = self.list_view
+        proxy = self.proxy_image_list_model
+        source = proxy.sourceModel()
+        current = view.currentIndex()
+        if not current.isValid():
             return
-        current_index = selection_model.currentIndex()
-        if (
-            not current_index.isValid()
-            or current_index.row() == self.proxy_image_list_model.rowCount() - 1
-        ):
+        if not source._paginated_mode:
+            target = proxy.index(current.row() + offset, 0)
+            if target.isValid():
+                self.cancel_pending_sort_restore()
+                view._user_click_selection_frozen_until = 0.0
+                view.setCurrentIndex(target)
+                view.scrollTo(target, QAbstractItemView.ScrollHint.EnsureVisible)
+                view._commit_navigation_index(view.currentIndex())
             return
-        next_image_index = self.proxy_image_list_model.index(
-            current_index.row() + 1, 0)
-        selection_model.setCurrentIndex(
-            next_image_index,
-            QItemSelectionModel.SelectionFlag.ClearAndSelect,
-        )
+        if source._view_prepare_owner is not None:
+            return
+        rank = view._proxy_index_to_global_index(current)
+        target_rank = rank + offset
+        if rank < 0 or not 0 <= target_rank < source._total_count:
+            return
+        anchor = QPersistentModelIndex(current)
+        generation = source._page_load_generation
+        deadline = time.monotonic() + 2.0
+
+        def move():
+            if (generation != source._page_load_generation or not anchor.isValid()
+                    or QModelIndex(anchor) != view.currentIndex()):
+                return
+            row = source.get_loaded_row_for_global_index(target_rank)
+            target = proxy.mapFromSource(source.index(row, 0))
+            selected = view.select_resident_neighbor(target, target_rank, reason='media_navigation')
+            if selected is None:
+                if time.monotonic() < deadline:
+                    QTimer.singleShot(30, self, move)
+                return
+            self.cancel_pending_sort_restore()
+            if selected:
+                view._commit_navigation_index(view.currentIndex())
+            elif target.isValid():
+                view.start_targeted_relocation(target_rank, reason='index_input', source_model=source)
+            else:
+                source.prepare_ordered_view(reason='media_navigation', target_global=target_rank,
+                                            restore_selection=False)
+
+        move()
 
     @Slot()
     def jump_to_first_untagged_image(self):
@@ -1712,20 +1761,8 @@ class ImageList(QDockWidget):
                 self._update_sort_combo_display()
 
             # --- SELECTION RESTORATION ---
-            # Use a class-level variable and a single shot timer to avoid multiple connections
             if selected_image:
-                self._image_to_scroll_to = selected_image
-                
-                try:
-                    # Disconnect previous if any
-                    self.list_view.layout_ready.disconnect(self._do_scroll_after_sort)
-                except Exception:
-                    pass
-                    
-                self.list_view.layout_ready.connect(self._do_scroll_after_sort)
-                
-                # Fallback timer (1s)
-                QTimer.singleShot(1000, self, self._do_scroll_after_sort)
+                self._queue_in_memory_selection_restore(selected_image)
             else:
                  self.list_view.verticalScrollBar().setValue(0)
 
@@ -1734,6 +1771,15 @@ class ImageList(QDockWidget):
             print(f"Sort error: {e}")
             traceback.print_exc()
             self._update_sort_combo_display()
+
+    def _queue_in_memory_selection_restore(self, image):
+        self._image_to_scroll_to = image
+        try:
+            self.list_view.layout_ready.disconnect(self._do_scroll_after_sort)
+        except (RuntimeError, TypeError):
+            pass
+        self.list_view.layout_ready.connect(self._do_scroll_after_sort)
+        QTimer.singleShot(1000, self, self._do_scroll_after_sort)
 
     def _on_ordered_view_failed(self, message):
         source = self.proxy_image_list_model.sourceModel()
@@ -1762,7 +1808,7 @@ class ImageList(QDockWidget):
                 # restores the selected path, even while masonry is busy.
                 self._rebind_refresh_selection_anchor(result['target'])
             return
-        if reason not in ('sort', 'delete', 'keyboard_endpoint'):
+        if reason not in ('sort', 'delete', 'keyboard_endpoint', 'filter_clear', 'media_navigation'):
             return
         if (result['total'] <= 0 or (reason == 'sort' and (
                 not result['request']['restore_selection']
@@ -1771,17 +1817,20 @@ class ImageList(QDockWidget):
             self._sort_restore_target_global = None
             self.list_view.verticalScrollBar().setValue(0)
             return
-        source = self.proxy_image_list_model.sourceModel()
-        if reason == 'sort' and result['request']['sort_field'] == 'review_time':
-            # The saved click rank belongs to the old order. Allow the
-            # restored path to rebind the viewer after the model reset.
+        if reason in ('filter_clear', 'media_navigation'):
+            self._rebind_refresh_selection_anchor(result['target'])
             self.list_view._user_click_selection_frozen_until = 0.0
+        else:
+            if reason == 'sort' and result['request']['sort_field'] == 'review_time':
+                # Allow the restored path to rebind the viewer after the model reset.
+                self.list_view._user_click_selection_frozen_until = 0.0
+            self._arm_sort_restore_anchor(self.proxy_image_list_model.sourceModel(), result['target'])
         self._sort_restore_reason = {
             'delete': 'delete_restore',
             'keyboard_endpoint': 'index_input',
+            'media_navigation': 'index_input',
         }.get(reason, 'sort_restore')
         self._sort_restore_target_global = result['target']
-        self._arm_sort_restore_anchor(source, result['target'])
         try:
             self.list_view.layout_ready.disconnect(self._do_scroll_after_sort)
         except (RuntimeError, TypeError):

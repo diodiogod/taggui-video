@@ -3773,7 +3773,7 @@ class ImageListModel(QAbstractListModel):
         self._media_type_sql = new_sql
         # Don't reload here — apply_filter will be called right after by the proxy
 
-    def apply_filter(self, filter_struct: list | str | None):
+    def apply_filter(self, filter_struct: list | str | None, *, restore_path: Path | None = None):
         """Apply a filter to the paginated database view."""
         if not self._paginated_mode or not self._db:
             return
@@ -3795,7 +3795,13 @@ class ImageListModel(QAbstractListModel):
         if (self._filter_sql, self._filter_bindings) == old_combined:
             return
 
-        self.prepare_ordered_view(reason='filter', previous_query=old_combined, previous_text=old_text)
+        clearing_text = bool(old_text[0]) and not text_sql
+        self.prepare_ordered_view(
+            reason='filter_clear' if clearing_text else 'filter',
+            selected_path=restore_path if clearing_text else None,
+            previous_query=old_combined,
+            previous_text=old_text,
+        )
 
     def prepare_ordered_view(self, *, reason='refresh', selected_path=None, previous_query=None,
                              stale_paths=(), previous_text=None, previous_order=None,
@@ -3832,8 +3838,9 @@ class ImageListModel(QAbstractListModel):
                         previous_order=previous_order, restore_selection=restore_selection,
                         stale_paths=tuple(stale_paths),
                         resident_pages=tuple(sorted(self._pages)) if reason in ('metadata','refresh','delete') else (),
-                        target_hint=(max(0, int(target_global)) if target_global is not None
-                                     else fallback_page*self.PAGE_SIZE if reason != 'filter' else 0),
+                         target_hint=(max(0, int(target_global)) if target_global is not None
+                                      else 0 if reason in ('filter', 'filter_clear')
+                                      else fallback_page*self.PAGE_SIZE),
                         target_end=bool(target_end),
                         scope_options=scope_options,
                         validation_generation=self._path_validation_generation,

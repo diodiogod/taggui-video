@@ -1477,11 +1477,7 @@ class MainWindow(QMainWindow):
             row_count = 0
         if row_count <= 0:
             return False
-        if forward:
-            target_dock.go_to_next_image()
-        else:
-            target_dock.go_to_previous_image()
-        self._commit_navigation_selection(target_dock)
+        target_dock.navigate_relative(1 if forward else -1)
         return True
 
     def _resolve_navigation_image_list(self):
@@ -1549,29 +1545,6 @@ class MainWindow(QMainWindow):
             if current_index.isValid():
                 secondary.commit_thumbnail_click_selection(current_index)
         return True
-
-    def _commit_navigation_selection(self, target_dock) -> None:
-        """Persist and load the post-navigation selection explicitly."""
-        if target_dock is None:
-            return
-        if target_dock is getattr(self, 'image_list', None):
-            try:
-                self.commit_thumbnail_click_selection(
-                    self.image_list_selection_model.currentIndex()
-                )
-            except Exception:
-                pass
-            return
-
-        secondary = getattr(self, '_secondary_browser', None)
-        secondary_dock = getattr(secondary, 'dock', None)
-        if target_dock is secondary_dock and secondary is not None:
-            try:
-                selection_model = getattr(secondary, '_sel', None)
-                index = selection_model.currentIndex() if selection_model is not None else QModelIndex()
-                secondary.commit_thumbnail_click_selection(index)
-            except Exception:
-                pass
 
     @Slot()
     def go_to_previous_image(self):
@@ -10203,7 +10176,7 @@ class MainWindow(QMainWindow):
         # Reset visual feedback
         self.image_list.filter_line_edit.setStyleSheet("")
 
-        self.delayed_filter()
+        self.delayed_filter(restore_saved_index=False)
 
     @Slot()
     def apply_image_list_filter_now(self):
@@ -10218,11 +10191,9 @@ class MainWindow(QMainWindow):
             
         self._execute_delayed_filter()
 
-    def delayed_filter(self):
-        media_type = self.image_list.media_type_combo_box.currentText()
-        self.proxy_image_list_model.set_media_type_filter(media_type)
+    def delayed_filter(self, *, restore_saved_index: bool = True):
         filter_ = self.image_list.filter_line_edit.parse_filter_text()
-        self.proxy_image_list_model.set_filter(filter_)
+        cleared_text = self.image_list.apply_image_filter(filter_)
         if filter_ is not None:
             self.image_list.filter_line_edit.remember_filter_history(
                 self.image_list.filter_line_edit.text())
@@ -10237,11 +10208,10 @@ class MainWindow(QMainWindow):
                 all_tags_list_selection_model.clearSelection()
                 # Clear the current index.
                 self.all_tags_editor.all_tags_list.setCurrentIndex(QModelIndex())
-            # Select the previously selected image in the unfiltered image
-            # list.
-            select_index = self._session_settings_value('image_index', 0, value_type=int) or 0
-            self.image_list.list_view.setCurrentIndex(
-                self.proxy_image_list_model.index(select_index, 0))
+            if restore_saved_index and not cleared_text:
+                select_index = self._session_settings_value('image_index', 0, value_type=int) or 0
+                self.image_list.list_view.setCurrentIndex(
+                    self.proxy_image_list_model.index(select_index, 0))
         else:
             # Select the first image.
             self.image_list.list_view.setCurrentIndex(

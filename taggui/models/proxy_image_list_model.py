@@ -163,7 +163,7 @@ class ProxyImageListModel(QSortFilterProxyModel):
         self.invalidateFilter()
         self.filter_changed.emit()
 
-    def set_filter(self, new_filter: list | None):
+    def set_filter(self, new_filter: list | None, *, restore_path=None):
         self.filter = new_filter
         
         # Check source model capabilities
@@ -172,7 +172,7 @@ class ProxyImageListModel(QSortFilterProxyModel):
         # Delegate SQL filtering to source model in paginated mode
         if source_model and hasattr(source_model, '_paginated_mode') and source_model._paginated_mode:
             if hasattr(source_model, 'apply_filter'):
-                source_model.apply_filter(new_filter)
+                source_model.apply_filter(new_filter, restore_path=restore_path)
                 self.filter_changed.emit()
                 return
 

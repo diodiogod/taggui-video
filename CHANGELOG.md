@@ -5,6 +5,17 @@ All notable changes to TagGUI Video 1M are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.7] - 2026-11-25
+
+### Added
+
+- Sort by Review Time to see the latest badge, heart, star rating, or bomb changes. Select the sort again to show the oldest changes first.
+
+### Fixed
+
+- Clearing a typed image filter reveals the selected file in the current sort order. Next and Previous continue from that selection and work across page boundaries.
+- Refreshing new media with Alt+R captures the current scan and cache settings before starting the background scan.
+
 ## [1.8.6] - 2026-11-21
 
 ### Fixed

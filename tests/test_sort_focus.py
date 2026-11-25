@@ -220,6 +220,145 @@ def test_review_time_reorders_latest_curation_and_keeps_selected_path(sort_brows
     check_order(['a.png', 'b.png', 'c.png'])
 
 
+@pytest.mark.parametrize('prompt_browser', ['memory', 'masonry', 'virtual'], indirect=True)
+def test_clearing_typed_filter_reveals_selected_file_and_resumes_navigation(sort_browser):
+    window, dock, directory, mode = sort_browser
+    gallery = directory / 'typed-filter'
+    gallery.mkdir()
+    for index in range(72):
+        Image.new('RGB', (80, 64), 'green').save(gallery / f'item-{index:03}.png')
+    window.load_directory(gallery, select_path=str(gallery / 'item-000.png'))
+    source = window.image_list_model
+    proxy = dock.proxy_image_list_model
+    view = dock.list_view
+    editor = dock.filter_line_edit
+
+    def count():
+        return source._total_count if source._paginated_mode else proxy.rowCount()
+
+    pump(lambda: count() == 72 and getattr(window.image_viewer.current_media, 'path', None)
+         == gallery / 'item-000.png', seconds=20)
+    if mode == 'virtual':
+        choose_sort_with_mouse(dock, 'Random')
+        wait_for_sort(dock)
+        rows = source._db.get_page(0, 72, sort_field='RANDOM()', sort_dir=source._sort_dir,
+                                   random_seed=source._random_seed)
+        order = [gallery / row['file_name'] for row in rows]
+    else:
+        order = sorted(gallery.glob('*.png'))
+    target_rank = 57 if order[59] == gallery / 'item-000.png' else 59
+    target_path = order[target_rank]
+
+    def filter_for(text):
+        editor.setFocus()
+        if text:
+            editor.setText(text)
+            QTest.keyClick(editor, Qt.Key.Key_Return)
+        else:
+            QTest.keyClick(editor, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+            QTest.keyClick(editor, Qt.Key.Key_Backspace)
+            assert editor.text() == ''
+
+    def visible_selection(path, rank):
+        return (
+            selected_rank_and_path(dock) == (rank, path)
+            and getattr(window.image_viewer.current_media, 'path', None) == path
+            and view.viewport().rect().intersects(view.visualRect(view.currentIndex()))
+        )
+
+    def check_selection(path, rank):
+        pump(lambda: visible_selection(path, rank), seconds=20)
+        # Include the layout fallback and any later enrichment or page remapping.
+        settle_by = time.monotonic() + 1.3
+        pump(lambda: time.monotonic() >= settle_by and source._view_prepare_owner is None
+             and not view._masonry_calculating, seconds=20)
+        assert visible_selection(path, rank)
+
+    filter_for(f'name:{order[13].name} OR name:{target_path.name}')
+    pump(lambda: count() == 2 and source._view_prepare_owner is None
+         and not view._masonry_calculating, seconds=20)
+    target = proxy.mapFromSource(source.index(source.get_loaded_row_for_path(target_path), 0))
+    pump(lambda: target.isValid() and view.visualRect(target).isValid())
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=view.visualRect(target).center())
+    check_selection(target_path, 1 if source._paginated_mode else target_rank)
+
+    filter_for('')
+    pump(lambda: count() == 72, seconds=20)
+    check_selection(target_path, target_rank)
+
+    prepared_reasons = []
+    model_resets = []
+    source.ordered_view_ready.connect(lambda result: prepared_reasons.append(result['request']['reason']))
+    source.modelReset.connect(lambda: model_resets.append(True))
+    window.toolbar_manager.next_media_action.trigger()
+    check_selection(order[target_rank + 1], target_rank + 1)
+    window.toolbar_manager.previous_media_action.trigger()
+    check_selection(target_path, target_rank)
+    assert prepared_reasons == []
+    assert model_resets == []
+
+    if source._paginated_mode:
+        # Keep the selected page resident and evict the next page through the
+        # model's normal pruning path before using the same toolbar action.
+        page = target_rank // source.PAGE_SIZE
+        source._prune_loaded_pages_to_window(min(source._pages), page)
+        assert source.get_loaded_row_for_global_index(target_rank + 1) == -1
+        window.toolbar_manager.next_media_action.trigger()
+        check_selection(order[target_rank + 1], target_rank + 1)
+        assert prepared_reasons == ['media_navigation']
+        view.setFocus()
+        QTest.keyClick(view, Qt.Key.Key_Up, Qt.KeyboardModifier.ControlModifier)
+        check_selection(target_path, target_rank)
+
+    filter_for('name:missing-file.png')
+    pump(lambda: count() == 0 and source._view_prepare_owner is None, seconds=15)
+    filter_for('')
+    pump(lambda: count() == 72, seconds=20)
+    check_selection(target_path, target_rank)
+
+    # A clear before the typing debounce fires still leaves the file selected.
+    editor.setText('name:missing-file.png')
+    filter_for('')
+    check_selection(target_path, target_rank)
+
+
+def test_clearing_secondary_filter_keeps_navigation_in_that_browser(sort_browser):
+    window, primary, directory, _mode = sort_browser
+    gallery = directory / 'secondary-filter'
+    gallery.mkdir()
+    for name in ('first.png', 'second.png', 'third.png'):
+        Image.new('RGB', (80, 64), 'green').save(gallery / name)
+    primary_path = selected_rank_and_path(primary)[1]
+    window._ensure_secondary_browser()
+    secondary = window._secondary_browser
+    dock = secondary.dock
+    primary.hide()
+    dock.setMinimumWidth(600)
+    dock.show()
+    secondary.load_directory(gallery)
+    proxy = secondary.proxy_image_list_model
+    editor = dock.filter_line_edit
+    view = dock.list_view
+    pump(lambda: proxy.rowCount() == 3 and not view._masonry_calculating, seconds=15)
+
+    editor.setFocus()
+    editor.setText('name:second.png')
+    QTest.keyClick(editor, Qt.Key.Key_Return)
+    pump(lambda: proxy.rowCount() == 1 and view.visualRect(proxy.index(0, 0)).isValid())
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton,
+                     pos=view.visualRect(proxy.index(0, 0)).center())
+    pump(lambda: getattr(window.image_viewer.current_media, 'path', None) == gallery / 'second.png')
+
+    editor.setFocus()
+    QTest.keyClick(editor, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyClick(editor, Qt.Key.Key_Backspace)
+    pump(lambda: proxy.rowCount() == 3 and selected_rank_and_path(dock)[1] == gallery / 'second.png')
+    window.toolbar_manager.next_media_action.trigger()
+    pump(lambda: selected_rank_and_path(dock)[1] == gallery / 'third.png'
+         and getattr(window.image_viewer.current_media, 'path', None) == gallery / 'third.png')
+    assert selected_rank_and_path(primary)[1] == primary_path
+
+
 def test_keyboard_sort_keeps_focus_on_the_combo(sort_browser):
     _window, dock, _directory, _mode = sort_browser
     combo = dock.sort_combo_box

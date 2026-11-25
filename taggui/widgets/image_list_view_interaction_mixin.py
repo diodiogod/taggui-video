@@ -471,13 +471,7 @@ class ImageListViewInteractionMixin:
                             self.set_current_index_preserving_virtual_selection(proxy_idx)
                         finally:
                             self._committing_jump_selection = False
-                        selection_owner = getattr(self, "_secondary_browser_owner", None)
-                        if selection_owner is not None and hasattr(selection_owner, "commit_thumbnail_click_selection"):
-                            selection_owner.commit_thumbnail_click_selection(proxy_idx)
-                        else:
-                            host = self._main_window_host()
-                            if host is not None and hasattr(host, "commit_thumbnail_click_selection"):
-                                host.commit_thumbnail_click_selection(proxy_idx)
+                        self._commit_navigation_index(proxy_idx)
             except Exception:
                 pass
 
@@ -3249,7 +3243,14 @@ class ImageListViewInteractionMixin:
             source_model=source_model,
         )
 
-    def select_resident_neighbor(self, index: QModelIndex, target_global: int):
+    def _commit_navigation_index(self, index: QModelIndex):
+        owner = getattr(self, '_secondary_browser_owner', None) or self._main_window_host()
+        commit = getattr(owner, 'commit_thumbnail_click_selection', None)
+        if callable(commit) and index.isValid():
+            commit(index)
+
+    def select_resident_neighbor(self, index: QModelIndex, target_global: int, *,
+                                 reason: str = 'prompt_navigation'):
         """Select an already laid-out item without rebuilding the page window.
 
         Return None while the view is busy, False if a full relocation is
@@ -3298,7 +3299,7 @@ class ImageListViewInteractionMixin:
         self._pending_edge_snap_until = 0.0
         self._user_click_selection_frozen_until = 0.0
         self._selected_global_index = int(target_global)
-        self._mark_selection_log_source('prompt_navigation', hold_s=2.5)
+        self._mark_selection_log_source(reason, hold_s=2.5)
 
         # The caller performs one explicit viewer/editor commit after checking
         # the resulting selection still belongs to the expected media.
@@ -3314,7 +3315,8 @@ class ImageListViewInteractionMixin:
         self._current_global_row_cache = int(target_global)
         self._current_proxy_row_cache = int(current.row())
         self.scrollTo(current, QAbstractItemView.ScrollHint.EnsureVisible)
-        self._extend_exact_target_hold(int(target_global), seconds=20.0)
+        if reason == 'prompt_navigation':
+            self._extend_exact_target_hold(int(target_global), seconds=20.0)
         return True
 
 
