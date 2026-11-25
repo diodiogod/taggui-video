@@ -543,6 +543,11 @@ class ImageList(QDockWidget):
         if hasattr(source_model, 'ordered_view_ready'):
             source_model.ordered_view_ready.connect(self._on_ordered_view_ready)
             source_model.ordered_view_failed.connect(self._on_ordered_view_failed)
+        if hasattr(source_model, 'review_time_changed'):
+            self._review_time_refresh_timer = QTimer(self)
+            self._review_time_refresh_timer.setSingleShot(True)
+            self._review_time_refresh_timer.timeout.connect(self._refresh_in_memory_review_time_sort)
+            source_model.review_time_changed.connect(self._review_time_refresh_timer.start)
         self._background_activity_active = False
         self._background_activity_status = ''
         self._initial_page_activity_active = False
@@ -551,6 +556,7 @@ class ImageList(QDockWidget):
             'Name': 'ASC',
             'Modified': 'DESC',
             'Created': 'DESC',
+            'Review Time': 'DESC',
             'Size': 'DESC',
             'Type': 'ASC',
             'Love / Rate / Bomb': 'ASC',
@@ -592,7 +598,7 @@ class ImageList(QDockWidget):
         )
         self.sort_combo_box = SortComboBox(key='image_list_sort_by')
         self.sort_combo_box.addItems(['Default', 'Name', 'Modified', 'Created',
-                                       'Size', 'Type', 'Love / Rate / Bomb', 'Random'])
+                                     'Review Time', 'Size', 'Type', 'Love / Rate / Bomb', 'Random'])
         self.sort_combo_box.setMinimumWidth(0)
         self.sort_combo_box.setSizePolicy(
             QSizePolicy.Policy.Ignored,
@@ -1300,7 +1306,10 @@ class ImageList(QDockWidget):
         display_text = None
         tooltip_text = 'Sort images. Click the active sort again to reverse the order.'
 
-        if self._active_sort_by == 'Random':
+        if self._active_sort_by == 'Review Time':
+            tooltip_text = ('Last change to a badge, heart, star rating, or bomb. '
+                            'Click the active sort again to reverse the order.')
+        elif self._active_sort_by == 'Random':
             display_text = (
                 f'Random ({current_seed})'
                 if current_seed > 0
@@ -1500,6 +1509,11 @@ class ImageList(QDockWidget):
         )
 
     @Slot(str)
+    @Slot()
+    def _refresh_in_memory_review_time_sort(self):
+        if self._active_sort_by == 'Review Time':
+            self._on_sort_changed('Review Time')
+
     def _on_sort_changed(self, sort_by: str, preserve_selection: bool = True, sort_dir: str | None = None, reshuffle_random: bool = False):
         """Sort images when sort option changes."""
         # Get the source model
@@ -1582,6 +1596,7 @@ class ImageList(QDockWidget):
                     'Name': 'file_name',
                     'Modified': 'mtime',
                     'Created': 'ctime',
+                    'Review Time': 'review_time',
                     'Size': 'file_size',
                     'Type': 'file_type',
                     'Love / Rate / Bomb': 'love_rate_bomb',
@@ -1616,6 +1631,8 @@ class ImageList(QDockWidget):
 
             else:
                 # NORMAL MODE: Sort in-memory list
+                if sort_by == 'Review Time':
+                    self.list_view._user_click_selection_frozen_until = 0.0
                 source_model.beginResetModel()
                 try:
                     reverse = sort_dir == 'DESC'
@@ -1641,6 +1658,12 @@ class ImageList(QDockWidget):
                             key=lambda img: safe_stat(img, 'st_ctime'),
                             reverse=reverse,
                         )
+                    elif sort_by == 'Review Time':
+                        def review_time_key(img):
+                            latest = max(img.review_updated_at or 0, img.reaction_updated_at or 0)
+                            return (latest == 0, -latest if reverse else latest, str(img.path))
+
+                        source_model.images.sort(key=review_time_key)
                     elif sort_by == 'Size':
                         source_model.images.sort(
                             key=lambda img: safe_stat(img, 'st_size'),
@@ -1715,6 +1738,7 @@ class ImageList(QDockWidget):
     def _on_ordered_view_failed(self, message):
         source = self.proxy_image_list_model.sourceModel()
         sort_names = {'file_name':'Name','mtime':'Modified','ctime':'Created',
+                      'review_time':'Review Time',
                       'file_size':'Size','file_type':'Type','love_rate_bomb':'Love / Rate / Bomb',
                       'RANDOM()':'Random'}
         restored = sort_names.get(source._sort_field,'Default')
@@ -1748,6 +1772,10 @@ class ImageList(QDockWidget):
             self.list_view.verticalScrollBar().setValue(0)
             return
         source = self.proxy_image_list_model.sourceModel()
+        if reason == 'sort' and result['request']['sort_field'] == 'review_time':
+            # The saved click rank belongs to the old order. Allow the
+            # restored path to rebind the viewer after the model reset.
+            self.list_view._user_click_selection_frozen_until = 0.0
         self._sort_restore_reason = {
             'delete': 'delete_restore',
             'keyboard_endpoint': 'index_input',

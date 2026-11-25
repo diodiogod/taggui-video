@@ -3288,6 +3288,14 @@ class ImageIndexDB:
 
     def _sort_terms(self, sort_field: str, sort_dir: str, sort_expr=None):
         """Canonical SQL ordering shared by pages and NULL-safe rank lookup."""
+        if sort_field == 'review_time':
+            latest = 'MAX(COALESCE(review_updated_at, 0), COALESCE(reaction_updated_at, 0))'
+            return (
+                (f'({latest} = 0)', 'ASC'),
+                (latest, sort_dir),
+                ('file_name', 'ASC'),
+                ('id', 'ASC'),
+            )
         if sort_field == 'love_rate_bomb':
             reverse = sort_dir == 'DESC'
             return (
@@ -3303,7 +3311,7 @@ class ImageIndexDB:
         valid_sort_fields = {
             'mtime', 'file_name', 'aspect_ratio', 'rating', 'width', 'height',
             'id', 'RANDOM()', 'width * height', 'file_size', 'file_type',
-            'ctime', 'love_rate_bomb'
+            'ctime', 'love_rate_bomb', 'review_time'
         }
         if sort_field not in valid_sort_fields:
             sort_field = 'mtime'
@@ -3312,7 +3320,7 @@ class ImageIndexDB:
         if normalized_dir not in ('ASC', 'DESC'):
             normalized_dir = 'DESC'
 
-        if sort_field == 'love_rate_bomb':
+        if sort_field in ('love_rate_bomb', 'review_time'):
             order_clause = ', '.join(f'{expr} {direction}' for expr, direction
                                      in self._sort_terms(sort_field, normalized_dir))
             return sort_field, normalized_dir, None, order_clause
@@ -4653,7 +4661,8 @@ class ImageIndexDB:
 
     # ========== Rating Management ==========
 
-    def set_rating(self, image_id: int, rating: float, reaction_updated_at: float | None = None):
+    def set_rating(self, image_id: int, rating: float, reaction_updated_at: float | None = None,
+                   *, timestamp_if_missing: bool = True):
         """Set rating for an image."""
         if not self.enabled or not self.conn:
             return
@@ -4661,17 +4670,18 @@ class ImageIndexDB:
         with self._db_lock:
             try:
                 cursor = self.conn.cursor()
-                if reaction_updated_at is None:
+                if reaction_updated_at is None and timestamp_if_missing:
                     reaction_updated_at = time.time()
                 cursor.execute(
                     'UPDATE images SET rating = ?, reaction_updated_at = ? WHERE id = ?',
-                    (rating, float(reaction_updated_at), image_id),
+                    (rating, normalize_sidecar_timestamp(reaction_updated_at), image_id),
                 )
                 self.conn.commit()
             except sqlite3.Error as e:
                 print(f'Database rating write error: {e}')
 
-    def set_reactions(self, image_id: int, love: bool, bomb: bool, reaction_updated_at: float | None = None):
+    def set_reactions(self, image_id: int, love: bool, bomb: bool,
+                      reaction_updated_at: float | None = None, *, timestamp_if_missing: bool = True):
         """Set DB-only love/bomb reaction flags for one image."""
         if not self.enabled or not self.conn:
             return
@@ -4679,11 +4689,12 @@ class ImageIndexDB:
         with self._db_lock:
             try:
                 cursor = self.conn.cursor()
-                if reaction_updated_at is None:
+                if reaction_updated_at is None and timestamp_if_missing:
                     reaction_updated_at = time.time()
                 cursor.execute(
                     'UPDATE images SET love = ?, bomb = ?, reaction_updated_at = ? WHERE id = ?',
-                    (int(bool(love)), int(bool(bomb)), float(reaction_updated_at), image_id),
+                    (int(bool(love)), int(bool(bomb)),
+                     normalize_sidecar_timestamp(reaction_updated_at), image_id),
                 )
                 self.conn.commit()
             except sqlite3.Error as e:

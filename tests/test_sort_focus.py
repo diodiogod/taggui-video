@@ -2,6 +2,7 @@
 
 import sys
 import threading
+import time
 
 import pytest
 from PIL import Image
@@ -129,6 +130,94 @@ def test_mouse_sort_returns_focus_to_image_list(sort_browser):
     QTest.qWait(800)
     assert selected_rank_and_path(dock)[0] == total - 1
     assert dock.sort_combo_box.currentText() == 'Love / Rate / Bomb'
+
+
+@pytest.mark.parametrize('prompt_browser', ['memory', 'masonry', 'virtual'], indirect=True)
+def test_review_time_reorders_latest_curation_and_keeps_selected_path(sort_browser):
+    window, dock, directory, _mode = sort_browser
+    view = dock.list_view
+    proxy = dock.proxy_image_list_model
+    source = proxy.sourceModel()
+    choose_sort_with_mouse(dock, 'Review Time')
+    assert dock.current_sort_direction() == 'DESC'
+    wait_for_sort(dock)
+
+    def visible_paths():
+        return [
+            getattr(proxy.index(row, 0).data(Qt.ItemDataRole.UserRole), 'path', None)
+            for row in range(proxy.rowCount())
+        ]
+
+    def select(name):
+        path = directory / name
+        row = source.get_loaded_row_for_path(path)
+        index = proxy.mapFromSource(source.index(row, 0))
+        assert index.isValid()
+        pump(lambda: view.visualRect(index).isValid())
+        point = view.visualRect(index).center()
+        assert view.indexAt(point) == index
+        QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        pump(lambda: selected_rank_and_path(dock)[1] == path
+             and getattr(window.image_viewer.current_media, 'path', None) == path)
+
+    def check_order(names, selected=None):
+        expected = [directory / name for name in names]
+        # Keep processing events while the worker and deferred layout settle,
+        # even if the previous page already happened to have the right order.
+        settle_by = time.monotonic() + 1.3
+        pump(lambda: time.monotonic() >= settle_by
+             and not source._metadata_filter_refresh_pending
+             and source._view_prepare_owner is None
+             and not view._masonry_calculating
+             and visible_paths() == expected, seconds=15)
+        assert visible_paths() == expected
+        if selected:
+            assert selected_rank_and_path(dock)[1] == directory / selected
+            assert getattr(window.image_viewer.current_media, 'path', None) == directory / selected
+
+    select('a.png')
+    window.set_reactions(True, None, True, changed_kind='love')
+    check_order(['a.png', 'b.png', 'c.png'], selected='a.png')
+    select('b.png')
+    window.set_reactions(True, None, True, changed_kind='love')
+    check_order(['b.png', 'a.png', 'c.png'], selected='b.png')
+
+    select('a.png')
+    window.set_review_rank(1, True)
+    check_order(['a.png', 'b.png', 'c.png'], selected='a.png')
+    select('b.png')
+    window.set_review_rank(2, True)
+    check_order(['b.png', 'a.png', 'c.png'], selected='b.png')
+
+    select('a.png')
+    window.set_rating(0.8, True)
+    check_order(['a.png', 'b.png', 'c.png'], selected='a.png')
+    select('b.png')
+    window.set_reactions(None, True, True, changed_kind='bomb')
+    check_order(['b.png', 'a.png', 'c.png'], selected='b.png')
+    undated_row = source.get_loaded_row_for_path(directory / 'c.png')
+    source.write_meta_to_disk(source.get_image_at_row(undated_row))
+
+    dock.filter_line_edit.setText('love:true AND (review:1 OR review:2)')
+    window.apply_image_list_filter_now()
+    check_order(['b.png', 'a.png'])
+    select('b.png')
+    choose_sort_with_mouse(dock, 'Review Time')
+    assert dock.current_sort_direction() == 'ASC'
+    check_order(['a.png', 'b.png'], selected='b.png')
+
+    source.undo()
+    check_order(['b.png', 'a.png'], selected='b.png')
+    source.redo()
+    check_order(['a.png', 'b.png'], selected='b.png')
+
+    window.reload_directory()
+    check_order(['a.png', 'b.png'])
+    assert dock.sort_combo_box.currentText() == 'Review Time'
+    assert dock.current_sort_direction() == 'ASC'
+    dock.filter_line_edit.clear()
+    window.apply_image_list_filter_now()
+    check_order(['a.png', 'b.png', 'c.png'])
 
 
 def test_keyboard_sort_keeps_focus_on_the_combo(sort_browser):

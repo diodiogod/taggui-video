@@ -41,6 +41,7 @@ Current sort options in the code are:
 - `Name`
 - `Modified`
 - `Created`
+- `Review Time`
 - `Size`
 - `Type`
 - `Love / Rate / Bomb`
@@ -52,6 +53,7 @@ Current sort options in the code are:
 - `Name`: natural sort by filename
 - `Modified`: newest modified files first
 - `Created`: newest created files first
+- `Review Time`: latest change to a badge, heart, star rating, or bomb first. Select it again for oldest first. Items without a saved review time stay at the end.
 - `Size`: largest files first
 - `Type`: grouped by file type or extension
 - `Love / Rate / Bomb`: love-only first, then love+bomb, then normal items by rating, then bomb-only last
@@ -78,6 +80,7 @@ In the current DB-backed Video 1M path, sorting is connected to database fields 
 - `file_size`
 - `file_type`
 - `love_rate_bomb`
+- `review_time`
 - `rating`
 - `aspect_ratio`
 

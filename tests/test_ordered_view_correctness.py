@@ -62,6 +62,38 @@ def test_edit_from_other_connection_invalidates_cached_order(indexed):
         other.close()
 
 
+@pytest.mark.parametrize('cached', [False, True])
+def test_review_time_orders_latest_badge_or_reaction_update(indexed, cached):
+    writer = ImageIndexDB(indexed._directory_path)
+    indexed._should_use_order_cache_for_page = lambda *_: cached
+    query = dict(sort_field='review_time', sort_dir='DESC',
+                 filter_sql='file_name IN (?, ?, ?, ?)',
+                 bindings=tuple(f'item-{i}.png' for i in range(4)))
+
+    def check_order(expected_indices):
+        expected = [f'item-{i}.png' for i in expected_indices]
+        assert [row['file_name'] for row in indexed.get_page(0, 10, **query)] == expected
+        for rank, path in enumerate(expected):
+            assert indexed.get_rank_of_image(path, **query) == rank
+
+    try:
+        first, second, third, undated = map(writer.get_image_id, query['bindings'])
+        writer.set_reactions(first, True, False, reaction_updated_at=20.0)
+        writer.set_review_state(first, 1, 0, review_updated_at=10.0)
+        writer.set_review_state(second, 2, 0, review_updated_at=30.0)
+        writer.set_rating(third, 0.8, reaction_updated_at=25.0)
+        writer.set_rating(undated, 0.0, timestamp_if_missing=False)
+        writer.set_reactions(undated, False, False, timestamp_if_missing=False)
+        check_order([1, 2, 0, 3])
+
+        writer.set_reactions(first, True, True, reaction_updated_at=40.0)
+        check_order([0, 1, 2, 3])
+        query['sort_dir'] = 'ASC'
+        check_order([2, 1, 0, 3])
+    finally:
+        writer.close()
+
+
 def test_eviction_between_ensure_and_fetch_falls_back(indexed):
     original = indexed._ensure_order_cache
     other = ImageIndexDB(indexed._directory_path)

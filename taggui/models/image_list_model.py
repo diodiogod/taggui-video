@@ -1782,6 +1782,7 @@ class ImageListModel(QAbstractListModel):
     update_undo_and_redo_actions_requested = Signal()
     ideogram_sidecars_restored = Signal(list)
     image_history_restored = Signal(list)
+    review_time_changed = Signal()
 
     @staticmethod
     def _parse_viewer_loop_markers(raw_markers) -> dict[str, dict[str, int | None]]:
@@ -2685,6 +2686,7 @@ class ImageListModel(QAbstractListModel):
         self._page_load_priority_until = 0.0
         self._target_page_first: tuple[int, int] | None = None
         self._metadata_filter_refresh_pending = False
+        self._review_time_refresh_pending = False
         self._metadata_filter_refresh_in_progress = False
         # DISABLED: Cache warming causes UI blocking
         # Cache warming executor: 2 workers for proactive cache building when idle (low priority)
@@ -2765,6 +2767,7 @@ class ImageListModel(QAbstractListModel):
         self.background_validation_progress.connect(self._on_background_validation_progress)
         self.sidecar_tag_migration_applied.connect(self._on_sidecar_tag_migration_applied)
         self.sidecar_review_migration_applied.connect(self._on_sidecar_review_migration_applied)
+        self.sidecar_reaction_migration_applied.connect(self.request_review_time_refresh)
         self.paginated_maintenance_applied.connect(self._on_paginated_maintenance_applied)
         self._flow_log_last: dict[str, float] = {}
         self._dimensions_update_timer = QTimer(self)
@@ -9203,12 +9206,14 @@ class ImageListModel(QAbstractListModel):
                         image_id,
                         float(state.get('rating', 0.0) or 0.0),
                         reaction_updated_at=state.get('reaction_updated_at'),
+                        timestamp_if_missing=False,
                     )
                     db.set_reactions(
                         image_id,
                         bool(state.get('love', False)),
                         bool(state.get('bomb', False)),
                         reaction_updated_at=state.get('reaction_updated_at'),
+                        timestamp_if_missing=False,
                     )
                     db.set_review_state(image_id, rank, flags, updated_at)
                 read_path = preferred_taggui_sidecar_read_path(media_path)
@@ -9260,7 +9265,8 @@ class ImageListModel(QAbstractListModel):
                     pass
 
         if self._paginated_mode:
-            self._reload_loaded_pages_after_paginated_tag_change()
+            if not self.request_review_time_refresh():
+                self._reload_loaded_pages_after_paginated_tag_change()
             self.image_history_restored.emit([
                 str(self._directory_path / rel_path)
                 for rel_path in snapshot
@@ -9297,6 +9303,7 @@ class ImageListModel(QAbstractListModel):
             )
         if restored_paths:
             self.image_history_restored.emit(restored_paths)
+            self.request_review_time_refresh()
 
     def _normalize_tags(self, tags: list[str]) -> list[str]:
         """Trim tag whitespace and drop empty entries."""
@@ -9393,6 +9400,7 @@ class ImageListModel(QAbstractListModel):
                 image_id,
                 float(getattr(image, 'rating', 0.0) or 0.0),
                 reaction_updated_at=getattr(image, 'reaction_updated_at', None),
+                timestamp_if_missing=False,
             )
 
     def _save_markings_to_db(self, image: Image):
@@ -9482,6 +9490,7 @@ class ImageListModel(QAbstractListModel):
                 image_id,
                 float(getattr(image, 'rating', 0.0) or 0.0),
                 reaction_updated_at=getattr(image, 'reaction_updated_at', None),
+                timestamp_if_missing=False,
             )
 
     def save_reactions_to_db(self, image: Image):
@@ -9525,6 +9534,7 @@ class ImageListModel(QAbstractListModel):
                 bool(getattr(image, 'love', False)),
                 bool(getattr(image, 'bomb', False)),
                 reaction_updated_at=getattr(image, 'reaction_updated_at', None),
+                timestamp_if_missing=False,
             )
 
     def persist_reaction_state(self, image: Image):
@@ -9532,7 +9542,7 @@ class ImageListModel(QAbstractListModel):
         if image is None:
             return
         self.save_reactions_to_db(image)
-        self.write_meta_to_disk(image)
+        self.write_meta_to_disk(image, refresh_review_time=True)
 
     def save_review_state_to_db(self, image: Image):
         """Persist structured review marks for one image to the DB cache."""
@@ -9583,7 +9593,7 @@ class ImageListModel(QAbstractListModel):
             return
         self.write_meta_to_disk(image)
 
-    def write_meta_to_disk(self, image: Image, *, notify: bool = True):
+    def write_meta_to_disk(self, image: Image, *, notify: bool = True, refresh_review_time: bool = False):
         # Keep DB rating synchronized even when only metadata changes.
         self._save_rating_to_db(image)
         self.save_review_state_to_db(image)
@@ -9667,6 +9677,8 @@ class ImageListModel(QAbstractListModel):
         self._save_markings_to_db(image)
         if notify:
             self._notify_image_metadata_changed(image)
+        if refresh_review_time:
+            self.request_review_time_refresh()
 
     @staticmethod
     def _deduplicate_markings(markings: list[Marking]) -> list[Marking]:
@@ -9779,6 +9791,7 @@ class ImageListModel(QAbstractListModel):
             changed_image_indices: list[int] = []
             restored_paths: list[str] = []
             filter_membership_changed = False
+            review_time_changed = False
             proxy_model = getattr(self, 'proxy_image_list_model', None)
             filter_is_active = bool(
                 getattr(proxy_model, 'filter', None)
@@ -9800,7 +9813,12 @@ class ImageListModel(QAbstractListModel):
                     'path': self._history_image_key(image),
                     'state': self._capture_history_image_state(image),
                 })
-                self._restore_history_image_state(image, snapshot['state'])
+                saved_state = snapshot['state']
+                review_time_changed |= (
+                    image.review_updated_at != saved_state.get('review_updated_at')
+                    or image.reaction_updated_at != saved_state.get('reaction_updated_at')
+                )
+                self._restore_history_image_state(image, saved_state)
                 self.write_image_tags_to_disk(image)
                 # The final dataChanged emission below is enough for ordinary
                 # metadata/view updates. Avoid scheduling a paginated filter
@@ -9846,13 +9864,10 @@ class ImageListModel(QAbstractListModel):
                 and self._paginated_mode
                 and self._db
                 and self._filter_sql
-                and not getattr(self, '_metadata_filter_refresh_pending', False)
             ):
-                self._metadata_filter_refresh_pending = True
-                QTimer.singleShot(
-                    0,
-                    self._refresh_paginated_filter_after_metadata_change,
-                )
+                self._queue_paginated_metadata_refresh()
+            if review_time_changed:
+                self.request_review_time_refresh()
             if restored_paths:
                 self.image_history_restored.emit(restored_paths)
             self.update_undo_and_redo_actions_requested.emit()
@@ -10375,6 +10390,8 @@ class ImageListModel(QAbstractListModel):
     def _on_sidecar_review_migration_applied(self, _count: int):
         """Refresh paginated views after background DB review migration."""
         if not self._paginated_mode or not self._db:
+            return
+        if self.request_review_time_refresh():
             return
         try:
             self._total_count = self._db.count(
@@ -11372,26 +11389,37 @@ class ImageListModel(QAbstractListModel):
                     ],
                 )
 
-        if (
-            refresh_filter
-            and self._paginated_mode
-            and self._db
-            and self._filter_sql
-            and not getattr(self, '_metadata_filter_refresh_pending', False)
-        ):
+        if refresh_filter and self._paginated_mode and self._db and self._filter_sql:
+            self._queue_paginated_metadata_refresh()
+
+    @Slot()
+    def request_review_time_refresh(self) -> bool:
+        """Refresh the active review-time ordering after persisted changes."""
+        if not self._paginated_mode:
+            self.review_time_changed.emit()
+            return True
+        if self._sort_field != 'review_time' or not self._db:
+            return False
+        self._review_time_refresh_pending = True
+        self._queue_paginated_metadata_refresh()
+        return True
+
+    def _queue_paginated_metadata_refresh(self):
+        if not self._metadata_filter_refresh_pending:
             self._metadata_filter_refresh_pending = True
-            QTimer.singleShot(
-                0,
-                self._refresh_paginated_filter_after_metadata_change,
-            )
+            QTimer.singleShot(0, self, self._refresh_paginated_filter_after_metadata_change)
 
     def _refresh_paginated_filter_after_metadata_change(self):
-        """Requery loaded pages after a searchable field changes in-place."""
+        """Requery loaded pages after a filter or sort field changes in-place."""
         self._metadata_filter_refresh_pending = False
-        if not self._paginated_mode or not self._db or not self._filter_sql:
+        review_time_changed = self._review_time_refresh_pending
+        self._review_time_refresh_pending = False
+        if not self._paginated_mode or not self._db:
             return
-
-        self.prepare_ordered_view(reason='metadata')
+        if review_time_changed and self._sort_field == 'review_time':
+            self.prepare_ordered_view(reason='sort')
+        elif self._filter_sql:
+            self.prepare_ordered_view(reason='metadata')
 
     @Slot(list, object)
     def add_tags(self, tags: list[str], image_indices):

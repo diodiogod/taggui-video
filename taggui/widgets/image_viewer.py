@@ -4539,7 +4539,11 @@ class ImageViewer(QWidget):
                 image.rating = rating
                 image.reaction_updated_at = time.time()
                 source_model = self.proxy_image_list_model.sourceModel()
-                QTimer.singleShot(0, lambda img=image, model=source_model: model.write_meta_to_disk(img))
+                QTimer.singleShot(
+                    0,
+                    source_model,
+                    lambda: source_model.write_meta_to_disk(image, refresh_review_time=True),
+                )
 
     def reaction_flags_change(self, love: bool | None = None, bomb: bool | None = None):
         if self.proxy_image_index.isValid():

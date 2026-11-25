@@ -4162,7 +4162,8 @@ class MainWindow(QMainWindow):
         source_model.commit_streaming_paginated_review_history()
         progress.close()
         if changed:
-            source_model._reload_loaded_pages_after_paginated_tag_change()
+            if not source_model.request_review_time_refresh():
+                source_model._reload_loaded_pages_after_paginated_tag_change()
             self._refresh_review_sticker_overlays(source_model=source_model)
             proxy_model = target_context.get('proxy_model')
             active_filter = getattr(proxy_model, 'filter', None)
@@ -4220,7 +4221,8 @@ class MainWindow(QMainWindow):
         source_model.commit_streaming_paginated_review_history()
         progress.close()
         if changed:
-            source_model._reload_loaded_pages_after_paginated_tag_change()
+            if not source_model.request_review_time_refresh():
+                source_model._reload_loaded_pages_after_paginated_tag_change()
             if sticker_changed_paths:
                 self._refresh_review_sticker_overlays(
                     media_paths=sticker_changed_paths,
@@ -4375,6 +4377,7 @@ class MainWindow(QMainWindow):
             )
 
         review_updated_at = time.time()
+        review_time_changed = False
         reaction_changed_images = []
         for image, next_rank, next_flags in changed_states:
             current_rank, current_flags = normalize_review_state(
@@ -4414,6 +4417,7 @@ class MainWindow(QMainWindow):
             image.review_flags = int(next_flags)
             if sticker_change is None or (current_rank, current_flags) != (int(next_rank), int(next_flags)):
                 image.review_updated_at = review_updated_at
+                review_time_changed = True
             reaction_changed = False
             if reaction_change is not None:
                 next_love, next_bomb = reaction_change
@@ -4484,6 +4488,8 @@ class MainWindow(QMainWindow):
             # Reusing the same SQL predicate is a no-op in set_filter().
             # Requery only when this edit actually changes its result set.
             owner_model._notify_image_metadata_changed(changed_images[0], refresh_view=False)
+        if review_time_changed or reaction_changed_images:
+            owner_model.request_review_time_refresh()
         return True
 
     def _cover_list_during_filtered_relayout(self, list_view, timeout_ms: int = 500):
@@ -8422,6 +8428,7 @@ class MainWindow(QMainWindow):
             'Name': 'file_name',
             'Modified': 'mtime',
             'Created': 'ctime',
+            'Review Time': 'review_time',
             'Size': 'file_size',
             'Type': 'file_type',
             'Love / Rate / Bomb': 'love_rate_bomb',
@@ -10649,7 +10656,10 @@ class MainWindow(QMainWindow):
             image.reaction_updated_at = reaction_updated_at
             QTimer.singleShot(
                 0,
-                lambda img=image, model=owner_model: model.write_meta_to_disk(img),
+                owner_model,
+                lambda img=image, model=owner_model: model.write_meta_to_disk(
+                    img, refresh_review_time=True
+                ),
             )
 
         self._emit_image_rows_changed(
