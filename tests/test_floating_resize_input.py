@@ -1,7 +1,10 @@
 """Cursor ownership around floating-window resize borders."""
+from types import SimpleNamespace
+
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
 from controllers.floating_resize_input import FloatingResizeInput
 from qt_test_helpers import dispose_widget
@@ -79,3 +82,27 @@ def test_resize_cursor_is_stable_and_restores_the_original(monkeypatch):
         dispose_widget(dialog)
         dispose_widget(window)
         dispose_widget(unrelated)
+
+
+def test_play_button_on_resize_border_receives_its_click():
+    wall = QObject()
+    window = ResizeWindow(wall)
+    button = QPushButton(window)
+    button.setGeometry(180, 15, 20, 24)
+    window.viewer = SimpleNamespace(video_controls=SimpleNamespace(play_pause_btn=button))
+    clicks = []
+    button.clicked.connect(lambda: clicks.append(True))
+    resize_input = FloatingResizeInput(wall)
+    resizes = []
+    window._begin_window_resize = lambda _event, zone: resizes.append(zone)
+    window._end_window_resize = lambda *_args, **_kwargs: None
+    try:
+        window.show()
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton, pos=QPoint(15, 10))
+        assert clicks == [True]
+        assert resizes == []
+        QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(195, 65))
+        assert resizes == ['right']
+    finally:
+        resize_input.close()
+        dispose_widget(window)

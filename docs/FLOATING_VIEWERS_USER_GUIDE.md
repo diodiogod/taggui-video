@@ -44,6 +44,12 @@ Spawn actions are blocked while the main viewer is in fullscreen mode.
 - Synchronized resizing stays active until mouse release, even if you release `Ctrl` first. Other windows keep their positions during the drag; wall windows arrange on release using the chosen sizes. `Alt` skips that arrangement, and `Esc` cancels the synchronized resize.
 - Close button (`x`) appears on hover near the top-right corner.
 
+## Window Stacking
+
+- On Windows, **Keep floating viewers above TagGUI** is on by default in **Settings → Advanced → Image List Display**. Viewers from different TagGUI instances stay above the main windows while you switch between them. Other apps can still cover the viewers.
+- To keep one image or video above other apps, right-click its floating viewer and check **Always on top**. The confirmation fades automatically. Uncheck the same menu item to return that viewer to normal stacking.
+- On Windows, you can move, resize, and use the playback controls on a pinned viewer while your current app keeps keyboard focus.
+
 ## Masonry Walls
 
 Select multiple thumbnails and press **Ctrl+Shift+Enter** to open a wall. To arrange

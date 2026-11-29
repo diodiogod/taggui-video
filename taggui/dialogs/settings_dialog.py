@@ -2199,6 +2199,16 @@ class SettingsDialog(QDialog):
         display_grid.addWidget(floating_resize_preserve_aspect_check_box, 9, 1,
                                Qt.AlignmentFlag.AlignLeft)
 
+        if sys.platform == 'win32':
+            display_grid.addWidget(QLabel('Keep floating viewers above TagGUI'), 10, 0,
+                                   Qt.AlignmentFlag.AlignRight)
+            viewer_stacking_check_box = SettingsBigCheckBox(key='floating_viewers_above_taggui')
+            viewer_stacking_check_box.setToolTip(
+                'Keep floating viewers from all instances visible above TagGUI main windows.\n'
+                'Other apps can still cover them.'
+            )
+            display_grid.addWidget(viewer_stacking_check_box, 10, 1, Qt.AlignmentFlag.AlignLeft)
+
         workflow_grid.addWidget(QLabel('Image double-click action'), 1, 0,
                                 Qt.AlignmentFlag.AlignRight)
         image_list_double_click_combo = SettingsComboBox(

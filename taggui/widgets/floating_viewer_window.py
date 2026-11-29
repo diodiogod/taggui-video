@@ -1,10 +1,11 @@
 """Frameless floating host window for spawned image viewers."""
 
 import math
+from ctypes import wintypes
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QSize, QEvent, Qt, Signal, QTimer, QEasingCurve, QPropertyAnimation
 from PySide6.QtGui import QColor, QCursor, QPainter, QPen, QHelpEvent
-from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsView, QMenu,
+from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsView, QLabel, QMenu,
                                QPushButton, QSizeGrip, QVBoxLayout, QWidget, QGraphicsOpacityEffect, QToolTip)
 
 from utils.review_marks import (
@@ -507,6 +508,12 @@ class FloatingViewerWindow(WallGeometryInteraction, QWidget):
         self._shift_resize_glow_phase = 0.0
         self._video_controls_widget = None
         self._frozen_passthrough_mode = False
+        self._topmost_feedback = None
+        self._topmost_feedback_fade = None
+        self._pinned_gesture_position = QPoint()
+        self._pinned_gesture_timer = QTimer(self)
+        self._pinned_gesture_timer.setInterval(16)
+        self._pinned_gesture_timer.timeout.connect(self._poll_pinned_geometry_gesture)
         self._frozen_tint_overlay = QWidget(self)
         self._frozen_tint_overlay.setObjectName("floatingViewerFrozenTint")
         self._frozen_tint_overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -609,7 +616,9 @@ class FloatingViewerWindow(WallGeometryInteraction, QWidget):
 
     def _aspect_preserve_resize_active(self) -> bool:
         try:
-            shift_pressed = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier)
+            modifiers = (QApplication.queryKeyboardModifiers() if self._pinned_gesture_timer.isActive()
+                         else QApplication.keyboardModifiers())
+            shift_pressed = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
         except Exception:
             shift_pressed = False
         default_preserve = self._floating_resize_preserve_aspect_by_default()
@@ -905,9 +914,15 @@ class FloatingViewerWindow(WallGeometryInteraction, QWidget):
         self._window_drag_button = drag_button
         self._active_drag_handle = handle_name
         self._window_drag_offset = global_pos - self.frameGeometry().topLeft()
+        self._track_pinned_geometry_gesture(global_pos)
         self._emit_activated()
         self._update_overlay_hover_from_global_pos(global_pos)
-        if not self._compare_drag_signal_active and not self._wall_skip_reflow:
+        # A pinned viewer can be moved over a different app that covers
+        # TagGUI's compare targets.
+        background_move = self._pinned_gesture_timer.isActive() and (
+            QApplication.applicationState() != Qt.ApplicationState.ApplicationActive
+        )
+        if not background_move and not self._compare_drag_signal_active and not self._wall_skip_reflow:
             self._compare_drag_signal_active = True
             self.compare_drag_started.emit(self, global_pos)
 
@@ -946,10 +961,59 @@ class FloatingViewerWindow(WallGeometryInteraction, QWidget):
         self._window_drag_active = False
         self._window_drag_button = Qt.MouseButton.NoButton
         self._active_drag_handle = None
+        self._pinned_gesture_timer.stop()
         self._update_overlay_hover_from_global_pos(release_global)
         if self._compare_drag_signal_active:
             self._compare_drag_signal_active = False
             self.compare_drag_released.emit(self, release_global)
+
+    def _update_window_drag(self, global_pos):
+        self._pinned_gesture_position = global_pos
+        self.move(global_pos - self._window_drag_offset)
+        self._update_overlay_hover_from_global_pos(global_pos)
+        if self._compare_drag_signal_active:
+            self.compare_drag_moved.emit(self, global_pos)
+
+    def _track_pinned_geometry_gesture(self, global_pos):
+        if QApplication.platformName() == 'windows' and self.is_always_on_top():
+            self._pinned_gesture_position = global_pos
+            self._pinned_gesture_timer.start()
+
+    def _poll_pinned_geometry_gesture(self):
+        # An inactive window's native capture can lose moves and the release
+        # outside its bounds. Follow the physical pointer until the button is up.
+        import win32api
+        import win32con
+
+        resizing = self._resize_active
+        if not resizing and not self._window_drag_active:
+            self._pinned_gesture_timer.stop()
+            return
+        resize_input = getattr(self._wall_controller(), 'resize_input', None)
+        managed_resize = resizing and resize_input and resize_input.active and resize_input.active() is self
+        if not resizing and self._window_drag_button == Qt.MouseButton.MiddleButton:
+            button = win32con.VK_MBUTTON
+        else:
+            button = win32con.VK_RBUTTON if win32api.GetSystemMetrics(win32con.SM_SWAPBUTTON) else win32con.VK_LBUTTON
+
+        pos = QCursor.pos()
+        self._track_wall_geometry_gesture(modifiers=QApplication.queryKeyboardModifiers())
+        if self._wall_skip_reflow:
+            self._cancel_compare_drag_signal()
+        if not (win32api.GetAsyncKeyState(button) & 0x8000):
+            if managed_resize:
+                resize_input.finish()
+            elif resizing:
+                self._end_window_resize()
+            else:
+                self._finish_window_drag(pos)
+        elif pos != self._pinned_gesture_position:
+            if managed_resize:
+                resize_input.update_resize(self, pos)
+            elif resizing:
+                self._apply_corner_resize(pos)
+            else:
+                self._update_window_drag(pos)
 
     def _create_drag_handles(self):
         """Create draggable edge handles used to move the floating window."""
@@ -1515,6 +1579,9 @@ class FloatingViewerWindow(WallGeometryInteraction, QWidget):
         prompt_media = getattr(self.viewer, 'current_media', None)
         prompt_action = menu.addAction('View / Copy Generation Prompt...')
         prompt_action.setEnabled(prompt_media is not None)
+        topmost_action = menu.addAction('Always on top')
+        topmost_action.setCheckable(True)
+        topmost_action.setChecked(self.is_always_on_top())
         menu.addSeparator()
         exit_compare_action = None
         fit_mode_map = {}
@@ -1578,6 +1645,8 @@ class FloatingViewerWindow(WallGeometryInteraction, QWidget):
             from widgets.generation_prompt_dialog import open_generation_prompt
             open_generation_prompt(self, prompt_media, viewer=self.viewer,
                                    index=getattr(self.viewer, 'proxy_image_index', None))
+        elif selected is topmost_action:
+            self._set_always_on_top(topmost_action.isChecked())
         elif exit_compare_action is not None and selected is exit_compare_action:
             self.compare_exit_requested.emit(self.viewer)
         elif selected in fit_mode_map:
@@ -1604,9 +1673,76 @@ class FloatingViewerWindow(WallGeometryInteraction, QWidget):
         elif selected is close_all_action:
             self.close_all_requested.emit()
 
+    def is_always_on_top(self) -> bool:
+        window = self.windowHandle()
+        return window is not None and bool(window.flags() & Qt.WindowType.WindowStaysOnTopHint)
+
+    def nativeEvent(self, event_type, message):
+        if event_type == b'windows_generic_MSG':
+            msg = wintypes.MSG.from_address(int(message))
+            if msg.message == 0x0021 and self.is_always_on_top():  # WM_MOUSEACTIVATE
+                import win32con
+
+                # Keep the foreground app's keyboard focus and deliver this click.
+                return True, win32con.MA_NOACTIVATE
+        return super().nativeEvent(event_type, message)
+
+    def _set_pinned_mouse_activation(self, pinned: bool):
+        if QApplication.platformName() != 'windows':
+            return
+        import win32con
+        import win32gui
+
+        hwnd = int(self.winId())
+        style = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
+        no_activate = win32con.WS_EX_NOACTIVATE
+        new_style = style | no_activate if pinned else style & ~no_activate
+        if new_style != style:
+            win32gui.SetWindowLong(hwnd, win32con.GWL_EXSTYLE, new_style)
+
+    def _set_always_on_top(self, enabled: bool):
+        # Change the live platform window without hiding or reparenting the
+        # QWidget and its video surfaces as QWidget.setWindowFlag() would.
+        self.windowHandle().setFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)
+        self._set_pinned_mouse_activation(enabled)
+
+        if self._topmost_feedback is None:
+            label = QLabel(self)
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            label.setStyleSheet(
+                'QLabel { background: rgba(20, 24, 30, 224); color: white;'
+                ' border-radius: 5px; padding: 4px 8px; }'
+            )
+            opacity = QGraphicsOpacityEffect(label)
+            label.setGraphicsEffect(opacity)
+            fade = QPropertyAnimation(opacity, b'opacity', label)
+            fade.setDuration(1200)
+            fade.setStartValue(1.0)
+            fade.setKeyValueAt(0.7, 1.0)
+            fade.setEndValue(0.0)
+            fade.finished.connect(label.hide)
+            self._topmost_feedback = label
+            self._topmost_feedback_fade = fade
+
+        label = self._topmost_feedback
+        label.setText('Always on top' if enabled else 'Always on top disabled')
+        self._position_topmost_feedback()
+        label.raise_()
+        label.show()
+        self._topmost_feedback_fade.stop()
+        self._topmost_feedback_fade.start()
+
+    def _position_topmost_feedback(self):
+        label = self._topmost_feedback
+        label.setMaximumWidth(max(1, self.width() - 12))
+        label.adjustSize()
+        label.move((self.width() - label.width()) // 2, 6)
+
     def _apply_corner_resize(self, global_pos: QPoint):
         if not self._resize_active or not self._resize_corner:
             return
+        self._pinned_gesture_position = global_pos
         self._update_shift_resize_visuals(global_pos)
         start = self._resize_start_geometry
         if not start.isValid():
@@ -1784,6 +1920,7 @@ class FloatingViewerWindow(WallGeometryInteraction, QWidget):
         self._resize_active = True
         self._resize_corner = zone_name
         self._resize_start_global_pos = self._event_global_pos(event)
+        self._track_pinned_geometry_gesture(self._resize_start_global_pos)
         self._capture_window_resize_state()
         self._window_drag_active = False
         self._window_drag_button = Qt.MouseButton.NoButton
@@ -1815,6 +1952,7 @@ class FloatingViewerWindow(WallGeometryInteraction, QWidget):
         was_active = self._resize_active
         self._resize_active = False
         self._resize_corner = None
+        self._pinned_gesture_timer.stop()
         self._set_view_resize_anchor_for_window_resize(False)
         if event is not None:
             self._update_overlay_hover_from_global_pos(self._event_global_pos(event))
@@ -1901,10 +2039,7 @@ class FloatingViewerWindow(WallGeometryInteraction, QWidget):
                 return True
             if event_type == QEvent.Type.MouseMove and self._is_window_drag_button_down(event):
                 global_pos = self._event_global_pos(event)
-                self.move(global_pos - self._window_drag_offset)
-                self._update_overlay_hover_from_global_pos(global_pos)
-                if self._compare_drag_signal_active:
-                    self.compare_drag_moved.emit(self, global_pos)
+                self._update_window_drag(global_pos)
                 return True
             if (
                 self._window_drag_active
@@ -2157,8 +2292,15 @@ class FloatingViewerWindow(WallGeometryInteraction, QWidget):
 
     def resizeEvent(self, event):
         self._reposition_overlay_controls()
+        if self._topmost_feedback is not None and self._topmost_feedback.isVisible():
+            self._position_topmost_feedback()
         self._update_overlay_hover_from_global_pos(QCursor.pos())
         super().resizeEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.is_always_on_top():
+            self._set_pinned_mouse_activation(True)
 
     def moveEvent(self, event):
         parent = self.parentWidget()
@@ -2192,6 +2334,7 @@ class FloatingViewerWindow(WallGeometryInteraction, QWidget):
         if self._resize_active:
             self._end_window_resize(commit=False)
         self._shift_resize_glow_timer.stop()
+        self._pinned_gesture_timer.stop()
         self._cancel_compare_drag_signal()
         self.closing.emit(self.viewer)
         super().closeEvent(event)

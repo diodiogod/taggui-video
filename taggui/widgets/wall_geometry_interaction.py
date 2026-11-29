@@ -17,9 +17,10 @@ class WallGeometryInteraction:
                     and not controller.automatic_layout_enabled):
                 self._wall_skip_reflow = True
 
-    def _track_wall_geometry_gesture(self, event=None):
-        modifiers = (event.modifiers() if event is not None and hasattr(event, 'modifiers')
-                     else QApplication.keyboardModifiers())
+    def _track_wall_geometry_gesture(self, event=None, *, modifiers=None):
+        if modifiers is None:
+            modifiers = (event.modifiers() if event is not None and hasattr(event, 'modifiers')
+                         else QApplication.keyboardModifiers())
         if modifiers & Qt.KeyboardModifier.AltModifier:
             # Latch for the entire gesture, even if Alt is released first.
             self._wall_skip_reflow = True

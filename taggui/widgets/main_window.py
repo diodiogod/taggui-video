@@ -707,6 +707,10 @@ class MainWindow(QMainWindow):
         self.image_viewer.sticker_controls.edited.connect(self._commit_review_sticker)
         self.image_viewer.set_video_loop_persistence_scope('main')
         self._floating_viewers = []
+        self._floating_viewer_stacking = None
+        if sys.platform == 'win32' and self.app.platformName() == 'windows':
+            from controllers.windows_viewer_stacking import WindowsViewerStacking
+            self._floating_viewer_stacking = WindowsViewerStacking(self)
         self._floating_space_move_active = False
         self._comparison_windows = []
         self._bulk_closing_floating_viewers = False
@@ -5759,14 +5763,23 @@ class MainWindow(QMainWindow):
 
     @Slot(Qt.ApplicationState)
     def _on_application_state_changed(self, state):
-        """Hide floating wall controls when the app is not the active application."""
+        """Update video rendering and floating wall controls on app activation."""
         app_active = state == Qt.ApplicationState.ApplicationActive
+        stack_floating_viewers = self._floating_viewer_stacking is not None and settings.value(
+            'floating_viewers_above_taggui', DEFAULT_SETTINGS['floating_viewers_above_taggui'], type=bool
+        )
         if not self._native_qt_drag_active():
             for viewer in self._iter_all_viewers():
                 player = getattr(viewer, 'video_player', None)
                 if player is not None:
                     try:
                         player.set_application_render_active(app_active)
+                        host = viewer.window()
+                        if (not app_active and isinstance(host, FloatingViewerWindow) and host.isVisible()
+                                and (stack_floating_viewers or host.is_always_on_top())):
+                            # Resume after the existing display-settle delay. A
+                            # floating viewer can still be visible after deactivation.
+                            player.set_application_render_active(True)
                     except RuntimeError:
                         pass
         if not app_active:
@@ -6950,6 +6963,8 @@ class MainWindow(QMainWindow):
         viewer.set_video_loop_persistence_scope(f"floating_{slot_id}")
         title = f"Viewer {slot_id}"
         window = FloatingViewerWindow(viewer, title, parent=self)
+        if self._floating_viewer_stacking is not None:
+            self._floating_viewer_stacking.watch(window)
         self._wall_layout.watch(window)
         window.slot_id = slot_id
         window.activated.connect(self._activate_floating_action_target)

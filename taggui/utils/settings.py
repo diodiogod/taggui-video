@@ -59,6 +59,7 @@ DEFAULT_SETTINGS = {
     'floating_viewer_wall_gap_px': 6,  # Shared gap between floating windows and screen edges for masonry layouts
     'floating_viewer_wall_alignment': 'Top center',
     'floating_viewer_rearrange_preserve_screen_order': True,
+    'floating_viewers_above_taggui': True,
     'floating_wall_algorithm': 'Best fit',
     'floating_wall_reflow_after_resize': True,
     'floating_wall_anchor_drag': True,

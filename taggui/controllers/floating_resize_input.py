@@ -48,6 +48,10 @@ class FloatingResizeInput(QObject):
         if window is not None and isValid(window):
             window.releaseMouse()
 
+    def update_resize(self, window, global_pos):
+        window._apply_corner_resize(global_pos)
+        self.group.update()
+
     def eventFilter(self, watched, event):
         kind = event.type()
         if self.active:
@@ -63,8 +67,7 @@ class FloatingResizeInput(QObject):
                 return True
             elif kind == QEvent.MouseMove:
                 window._track_wall_geometry_gesture(event)
-                window._apply_corner_resize(event.globalPosition().toPoint())
-                self.group.update()
+                self.update_resize(window, event.globalPosition().toPoint())
                 return True
             elif kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
                 self.finish(event)
@@ -89,7 +92,8 @@ class FloatingResizeInput(QObject):
         if watched.window() is not window:
             self.restore_cursor()
             return False
-        if watched is getattr(window, '_close_button', None):
+        controls = getattr(getattr(window, 'viewer', None), 'video_controls', None)
+        if watched in (getattr(window, '_close_button', None), getattr(controls, 'play_pause_btn', None)):
             self.restore_cursor()
             return False
         zone = window._resize_zone_from_local_pos(window.mapFromGlobal(event.globalPosition().toPoint()))
