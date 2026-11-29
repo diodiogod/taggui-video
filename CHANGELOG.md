@@ -5,6 +5,17 @@ All notable changes to TagGUI Video 1M are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.8] - 2026-11-29
+
+### Added
+
+- On Windows, floating viewers from multiple TagGUI instances stay above TagGUI's main windows by default. Toggle this under **Settings → Advanced → Image List Display → Keep floating viewers above TagGUI**.
+- Right-click a floating viewer and select **Always on top** to keep that image or video above other apps. On Windows, you can move, resize, or use play/pause in the pinned viewer while your current app keeps keyboard focus.
+
+### Fixed
+
+- Play/pause clicks reach the button when it overlaps a floating viewer's resize border.
+
 ## [1.8.7] - 2026-11-25
 
 ### Added
