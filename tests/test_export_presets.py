@@ -1,8 +1,9 @@
-"""Verify the Qwen preset through the export dialog and a saved image."""
+"""Verify export presets through the dialog and the saved images."""
 import os
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from PIL import Image as PillowImage
 from PySide6.QtCore import QSortFilterProxyModel, Qt
 from PySide6.QtGui import QStandardItem, QStandardItemModel
@@ -16,17 +17,27 @@ from utils.settings import DEFAULT_SETTINGS, Settings, settings
 from utils.settings_widgets import SettingsComboBox
 
 
-def test_migrated_qwen_preset_exports_its_preferred_size(tmp_path):
+@pytest.mark.parametrize(('preset_name', 'resolution', 'sizes'), [
+    ('Qwen', 1328, [(1472, 1104)]),
+    ('Flux.2, Z Image', 1536, [
+        (1536, 1536), (1728, 1344), (1728, 1296), (1872, 1248),
+        (2048, 1152), (2016, 864), (1248, 1872),
+    ]),
+], ids=['qwen', 'flux2-z-image'])
+def test_export_preset_preserves_preferred_sizes(tmp_path, preset_name, resolution, sizes):
     assert Path(settings.fileName()).resolve() == Path(os.environ['TAGGUI_SETTINGS_PATH']).resolve()
-    input_path = tmp_path / 'photo.png'
     export_dir = tmp_path / 'export'
     export_dir.mkdir()
-    dimensions = (1472, 1104)
-    PillowImage.new('RGB', dimensions, '#426187').save(input_path)
     source = QStandardItemModel()
-    item = QStandardItem()
-    item.setData(Image(input_path, dimensions, ['blue jacket']), Qt.ItemDataRole.UserRole)
-    source.appendRow(item)
+    inputs = {}
+    for width, height in sizes:
+        input_path = tmp_path / f'photo-{width}x{height}.png'
+        dimensions = (width, height)
+        PillowImage.new('RGB', dimensions, '#426187').save(input_path)
+        item = QStandardItem()
+        item.setData(Image(input_path, dimensions, ['blue jacket']), Qt.ItemDataRole.UserRole)
+        source.appendRow(item)
+        inputs[input_path] = dimensions
     proxy = QSortFilterProxyModel()
     proxy.setSourceModel(source)
     browser = SimpleNamespace(
@@ -64,14 +75,17 @@ def test_migrated_qwen_preset_exports_its_preferred_size(tmp_path):
                       if box.key == 'export_preset')
         preset.setCurrentText('SDXL, SD3, Flux')
         assert dialog.bucket_res_size_spin_box.value() == 64
-        preset.setCurrentText('Qwen')
+        preset.setCurrentText(preset_name)
+        assert dialog.resolution_spin_box.value() == resolution
         assert dialog.bucket_res_size_spin_box.value() == 16
         assert dialog.export_button.isEnabled()
         QTest.mouseClick(dialog.export_button, Qt.MouseButton.LeftButton)
 
-        with PillowImage.open(export_dir / input_path.name) as exported:
-            assert exported.size == dimensions
-        assert (export_dir / 'photo.txt').read_text(encoding='utf-8') == 'blue jacket'
+        for input_path, dimensions in inputs.items():
+            output = export_dir / input_path.name
+            with PillowImage.open(output) as exported:
+                assert exported.size == dimensions
+            assert output.with_suffix('.txt').read_text(encoding='utf-8') == 'blue jacket'
     finally:
         if dialog is not None:
             dispose_widget(dialog)
