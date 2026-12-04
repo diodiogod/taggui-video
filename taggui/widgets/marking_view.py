@@ -1,7 +1,7 @@
 """Graphics view for image marking with insertion mode and context menus."""
 
-from PySide6.QtCore import QSize, Qt, QRect, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QCursor, QIcon, QMouseEvent, QPainter
+from PySide6.QtCore import QEvent, QSize, Qt, QRect, QTimer
+from PySide6.QtGui import QAction, QActionGroup, QBrush, QCursor, QIcon, QMouseEvent, QPainter
 from PySide6.QtWidgets import QApplication, QFrame, QGraphicsView, QGraphicsLineItem, QMenu, QWidget
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
@@ -26,16 +26,25 @@ class ImageGraphicsView(QGraphicsView):
                 type=str,
             ) or ''
         ).strip().lower()
-        use_native_video_backend = backend_name == 'vlc_experimental'
-        if use_native_video_backend:
-            # VLC still embeds a native child surface and is unreliable when
-            # the view itself uses an OpenGL viewport.
+        platform_name = (QApplication.platformName() or '').strip().lower()
+        self._is_wayland = platform_name.startswith('wayland')
+        use_raster_viewport = (
+            backend_name == 'vlc_experimental'
+            or self._is_wayland
+        )
+        if use_raster_viewport:
+            # VLC embeds a native child surface, and Qt's QOpenGLWidget
+            # viewport on Wayland (notably NVIDIA EGL) causes transparent
+            # background bleed-through and zoom flicker.
             self.setViewport(QWidget())
         else:
             self.setViewport(QOpenGLWidget())
             # QOpenGLWidget-backed views are safer with full viewport updates,
             # especially during large pans/zooms on high-resolution displays.
             self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
+        self._auto_background_brush = None
+        if self._is_wayland:
+            self._sync_palette_background_brush(force=True)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self.showContextMenu)
         self.setRenderHint(QPainter.Antialiasing)
@@ -962,6 +971,23 @@ class ImageGraphicsView(QGraphicsView):
             if event.key() in [Qt.Key.Key_Control, Qt.Key.Key_C]:
                 self.set_insertion_mode(ImageMarking.NONE)
         super().keyReleaseEvent(event)
+
+    def _sync_palette_background_brush(self, *, force: bool = False):
+        if not force and self.backgroundBrush() != self._auto_background_brush:
+            return
+        color = self.palette().color(self.viewport().backgroundRole())
+        color.setAlpha(255)
+        brush = QBrush(color)
+        self._auto_background_brush = brush
+        self.setBackgroundBrush(brush)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if self._is_wayland and event.type() in (
+            QEvent.Type.PaletteChange,
+            QEvent.Type.ApplicationPaletteChange,
+        ):
+            self._sync_palette_background_brush()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
