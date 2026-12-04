@@ -5,6 +5,20 @@ All notable changes to TagGUI Video 1M are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.10] - 2026-12-04
+
+### Added
+
+- Press **Ctrl+F** to search tags in the active gallery and mark matches in **Image Tags** and **All Tags**. The search narrows the current results. Submit an empty search to restore the previous filter.
+- In Remote Auto-Captioner, click **Refresh** beside **API Model Name** to list models from the first configured server. Pick a model from the list or enter its ID manually.
+- Added an export preset for **FLUX.2 and Z Image**, with preferred sizes on a 16-pixel grid.
+
+### Fixed
+
+- Qwen exports now use a 16-pixel grid so the preset’s preferred sizes can be preserved. Saved Qwen presets using the old grid update on restart.
+- Tag filters in paginated galleries refresh their results after tags are imported from sidecar files in the background.
+- Remote captioning accepts base URLs ending in **/v1**, such as an LM Studio or Ollama endpoint.
+
 ## [1.8.9] - 2026-12-04
 
 ### Fixed
