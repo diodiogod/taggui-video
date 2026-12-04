@@ -3,6 +3,8 @@ import os
 from PySide6.QtCore import QSettings, Signal
 from PySide6.QtGui import QColor
 
+from .enums import Presets
+
 # Defaults for settings that are accessed from multiple places.
 DEFAULT_SETTINGS = {
     'font_size': 16,
@@ -152,6 +154,10 @@ class Settings(QSettings):
             super().__init__(isolated_path, QSettings.IniFormat)
         else:
             super().__init__('taggui', 'taggui')
+        if (self.value('export_preset', type=str) == 'Qwen'
+                and self.value('export_bucket_res_size', 64, type=int) == 64):
+            # The Qwen preset's old bucket size rounded its own preferred sizes.
+            self.setValue('export_bucket_res_size', Presets['Qwen'][1])
 
     def setValue(self, key, value):
         super().setValue(key, value)
