@@ -1146,27 +1146,20 @@ class ImageListViewStrategyMixin:
         )
         if getattr(self, "_model_resetting", False):
             return False
-        if hasattr(source_model, "_loading_pages"):
-            try:
-                if not virtual_list_active:
-                    load_lock = getattr(source_model, "_page_load_lock", None)
-                    if load_lock is not None:
-                        with load_lock:
-                            if source_model._loading_pages:
-                                self._schedule_rebind_current_index_to_selected_global()
-                                return False
-                    elif source_model._loading_pages:
-                        self._schedule_rebind_current_index_to_selected_global()
-                        return False
-            except Exception:
-                pass
+        proxy_model = self.model()
+        mapping_ready = getattr(proxy_model, 'has_current_page_mapping', None)
+        # Page results are installed on the GUI thread. Outstanding workers
+        # can continue loading neighbors while we rebind against the last
+        # applied proxy mapping. If a newer batch has arrived, its pages_updated
+        # signal will retry after invalidate() applies that batch.
+        if callable(mapping_ready) and not mapping_ready():
+            return False
 
         loaded_row = source_model.get_loaded_row_for_global_index(target_global)
         if loaded_row < 0:
             return False
 
         src_idx = source_model.index(loaded_row, 0)
-        proxy_model = self.model()
         proxy_idx = (
             proxy_model.mapFromSource(src_idx)
             if proxy_model and hasattr(proxy_model, "mapFromSource")
@@ -1190,7 +1183,7 @@ class ImageListViewStrategyMixin:
 
         # If already on the same proxy row, no rebind needed.
         current = self.currentIndex()
-        if current.isValid() and current.row() == target_row:
+        if current == proxy_idx:
             if virtual_list_active:
                 self._selected_rows_cache = {int(target_row)}
                 self._selected_global_rows_cache = {int(target_global)}
@@ -1440,7 +1433,7 @@ class ImageListViewStrategyMixin:
             except Exception:
                 pass
 
-        QTimer.singleShot(0, _run_rebind)
+        QTimer.singleShot(25, self, _run_rebind)
 
     def _get_strict_canonical_scroll_for_global(self, target_global, source_model=None, domain_max=None):
         """Map a global index into strict canonical scroll space."""
@@ -2264,7 +2257,8 @@ class ImageListViewStrategyMixin:
 
         # In buffered mode, source rows can shift when pages are inserted.
         # Queue rebind by global id to keep list/viewer aligned safely.
-        self._schedule_rebind_current_index_to_selected_global()
+        if not self._rebind_current_index_to_selected_global(source_model=source_model):
+            self._schedule_rebind_current_index_to_selected_global()
 
         if strict_mode and getattr(self, "_masonry_calculating", False):
             self._masonry_recalc_pending = True

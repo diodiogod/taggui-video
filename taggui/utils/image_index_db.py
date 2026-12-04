@@ -34,6 +34,7 @@ from utils.caption_annotations import caption_attention_counts, normalize_captio
 
 DB_VERSION = 11  # v11 adds structured review-mark persistence
 ORDER_CACHE_VERSION = 3  # revision-owned, compact ordered views
+RANDOM_ORDER_CACHE_VERSION = 4
 _MIGRATABLE_DB_VERSIONS = frozenset({6, 7, 8, 9, 10})
 
 
@@ -3342,6 +3343,16 @@ class ImageIndexDB:
     def _create_order_view_schema(cursor):
         """Track relevant writes across connections; native cache flags are excluded."""
         cursor.execute("INSERT OR IGNORE INTO meta(key,value) VALUES('order_revision','0')")
+        cursor.execute("INSERT OR IGNORE INTO meta(key,value) VALUES('random_order_revision','0')")
+        for event in ('INSERT', 'DELETE', 'UPDATE'):
+            operation = 'UPDATE OF id, file_name, is_video' if event == 'UPDATE' else event
+            condition = (
+                ' WHEN OLD.id IS NOT NEW.id OR OLD.file_name IS NOT NEW.file_name '
+                'OR OLD.is_video IS NOT NEW.is_video' if event == 'UPDATE' else ''
+            )
+            cursor.execute(f'''CREATE TRIGGER IF NOT EXISTS random_order_images_{event.lower()}
+                AFTER {operation} ON images{condition} BEGIN
+                UPDATE meta SET value=CAST(value AS INTEGER)+1 WHERE key='random_order_revision'; END''')
         cursor.execute('''CREATE TABLE IF NOT EXISTS ordered_views (
             id INTEGER PRIMARY KEY AUTOINCREMENT, cache_key TEXT UNIQUE NOT NULL,
             canonical_key TEXT NOT NULL, revision INTEGER NOT NULL)''')
@@ -3372,8 +3383,8 @@ class ImageIndexDB:
         if replace_triggers:
             cursor.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('order_trigger_version','2')")
 
-    def _order_revision(self):
-        row = self.conn.execute("SELECT value FROM meta WHERE key='order_revision'").fetchone()
+    def _order_revision(self, revision_key='order_revision'):
+        row = self.conn.execute("SELECT value FROM meta WHERE key=?", (revision_key,)).fetchone()
         return int(row[0]) if row else 0
 
     def register_path_scope(self, relative_paths):
@@ -3398,17 +3409,26 @@ class ImageIndexDB:
                 ((identity, name) for name in names))
         return identity
 
+    @staticmethod
+    def _order_cache_revision_key(sort_field, filter_sql, bindings):
+        # A seeded random order depends on paths and IDs. The built-in media
+        # filter also depends on is_video. Other filters can depend on metadata.
+        if sort_field == 'RANDOM()' and not bindings and filter_sql in ('', 'is_video = 0', 'is_video = 1'):
+            return 'random_order_revision'
+        return 'order_revision'
+
     def _order_cache_key(self, sort_field: str, sort_dir: str, filter_sql: str, bindings: tuple, **kwargs) -> tuple:
         """Stable cache key for the current ordered view."""
         random_seed = int(kwargs.get('random_seed', 0) or 0) if sort_field == 'RANDOM()' else 0
+        revision_key = self._order_cache_revision_key(sort_field, filter_sql, bindings)
         return (
-            ORDER_CACHE_VERSION,
+            RANDOM_ORDER_CACHE_VERSION if revision_key == 'random_order_revision' else ORDER_CACHE_VERSION,
             str(sort_field or ''),
             str(sort_dir or ''),
             str(filter_sql or ''),
             tuple(self._normalize_bindings(bindings)),
             random_seed,
-            self._order_revision(),
+            self._order_revision(revision_key),
         )
 
     @staticmethod
@@ -3537,8 +3557,9 @@ class ImageIndexDB:
                 cached = cursor.execute('''SELECT c.rank FROM ordered_views v
                     JOIN ordered_view_items c ON c.view_id=v.id
                     WHERE v.cache_key=? AND v.canonical_key=? AND c.image_id=?
-                      AND v.revision=(SELECT CAST(value AS INTEGER) FROM meta WHERE key='order_revision')''',
-                    (self._serialize_order_cache_key(key),canonical,target[-1])).fetchone()
+                      AND v.revision=(SELECT CAST(value AS INTEGER) FROM meta WHERE key=?)''',
+                    (self._serialize_order_cache_key(key), canonical, target[-1],
+                     self._order_cache_revision_key(sort_field, filter_sql, safe_bindings))).fetchone()
                 if cached is not None:
                     return int(cached[0])
                 clauses, rank_bindings = [], []
@@ -3620,12 +3641,13 @@ class ImageIndexDB:
                             FROM ordered_view_items c
                             JOIN ordered_views v ON v.id = c.view_id
                             JOIN images i ON i.id = c.image_id
-                            WHERE v.cache_key = ? AND v.revision = (SELECT CAST(value AS INTEGER) FROM meta WHERE key='order_revision') AND c.rank >= ? AND c.rank < ?
+                            WHERE v.cache_key = ? AND v.revision = (SELECT CAST(value AS INTEGER) FROM meta WHERE key=?) AND c.rank >= ? AND c.rank < ?
                             ORDER BY c.rank
                             ''',
                             (self._serialize_order_cache_key(
                                 self._order_cache_key(sort_field, sort_dir, filter_sql, bindings, **kwargs)
-                             ), start_rank, end_rank),
+                             ), self._order_cache_revision_key(sort_field, filter_sql, bindings),
+                             start_rank, end_rank),
                         )
                         rows = cursor.fetchall()
                         if not rows:
@@ -4567,26 +4589,32 @@ class ImageIndexDB:
                         safe_end = max(safe_start, int(end_rank))
                         cursor.execute(
                             '''
-                            SELECT i.file_name
+                            WITH valid_view AS (
+                                SELECT id FROM ordered_views
+                                WHERE cache_key = ?
+                                  AND revision = (SELECT CAST(value AS INTEGER) FROM meta WHERE key=?)
+                            )
+                            SELECT i.file_name, c.rank
                             FROM ordered_view_items c
-                            JOIN ordered_views v ON v.id = c.view_id
                             JOIN images i ON i.id = c.image_id
-                            WHERE v.cache_key = ? AND v.revision = (SELECT CAST(value AS INTEGER) FROM meta WHERE key='order_revision')
+                            WHERE c.view_id = (SELECT id FROM valid_view)
                               AND c.rank >= ?
                               AND c.rank < ?
                               AND (
                                   i.width IS NULL
                                   OR (i.is_video = 1 AND i.video_frame_count IS NULL)
                               )
-                            ORDER BY c.rank
+                            UNION ALL SELECT NULL, -1 FROM valid_view
+                            ORDER BY 2
                             ''',
                             (self._serialize_order_cache_key(
                                 self._order_cache_key(sort_field, sort_dir, filter_sql, bindings, **kwargs)
-                             ), safe_start, safe_end),
+                             ), self._order_cache_revision_key(sort_field, filter_sql, bindings),
+                             safe_start, safe_end),
                         )
                         rows = cursor.fetchall()
                         if rows:
-                            return [row[0] for row in rows]
+                            return [row[0] for row in rows if row[0] is not None]
                 except sqlite3.Error as e:
                     print(f'Database cached placeholder range query error: {e}')
 
@@ -5171,7 +5199,10 @@ class ImageIndexDB:
             return
         with self._db_lock:
             try:
-                self.conn.execute("UPDATE meta SET value=CAST(value AS INTEGER)+1 WHERE key='order_revision'")
+                self.conn.execute(
+                    "UPDATE meta SET value=CAST(value AS INTEGER)+1 "
+                    "WHERE key IN ('order_revision', 'random_order_revision')"
+                )
                 self.conn.commit()
             except sqlite3.Error as e:
                 print(f'Database order cache invalidation error: {e}')

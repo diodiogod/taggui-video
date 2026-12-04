@@ -63,6 +63,22 @@ class ProxyImageListModel(QSortFilterProxyModel):
         if not self._pages_update_timer.isActive():
             self._pages_update_timer.start(120 if is_scrolling else 40)
 
+    @staticmethod
+    def _page_mapping_signature(source_model):
+        if not getattr(source_model, '_paginated_mode', False) or not hasattr(source_model, '_pages'):
+            return None
+        with source_model._page_load_lock:
+            return (
+                id(source_model),
+                int(getattr(source_model, '_page_load_generation', 0)),
+                tuple((page, id(images), len(images))
+                      for page, images in sorted(source_model._pages.items())),
+            )
+
+    def has_current_page_mapping(self):
+        signature = self._page_mapping_signature(self.sourceModel())
+        return signature is None or signature == self._last_page_mapping_signature
+
     def _flush_pages_updated(self):
         """Apply throttled proxy remap and forward latest loaded-page payload."""
         source_model = self.sourceModel()
@@ -88,15 +104,7 @@ class ProxyImageListModel(QSortFilterProxyModel):
             # Keep proxy/source row mapping in sync to avoid boundary voids.
             # Buffered pages change source rows without Qt insert/remove
             # signals, so paginated mode also requires this deferred remap.
-            signature = None
-            if getattr(source_model, '_paginated_mode', False) and hasattr(source_model, '_pages'):
-                with source_model._page_load_lock:
-                    signature = (
-                        id(source_model),
-                        int(getattr(source_model, '_page_load_generation', 0)),
-                        tuple((page, id(images), len(images))
-                              for page, images in sorted(source_model._pages.items())),
-                    )
+            signature = ProxyImageListModel._page_mapping_signature(source_model)
             # Repeated window notifications need a viewport update, but not
             # another native row remap/selection churn when storage is unchanged.
             if signature is None or signature != self._last_page_mapping_signature:

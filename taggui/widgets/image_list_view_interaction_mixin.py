@@ -357,10 +357,65 @@ class ImageListViewInteractionMixin:
     def _cancel_one_shot_targeted_jump(self):
         self._one_shot_jump_target_global = None
         self._one_shot_jump_reason = None
+        self._one_shot_jump_origin = None
         self._one_shot_jump_token = int(getattr(self, "_one_shot_jump_token", 0) or 0) + 1
-        self._one_shot_jump_attempts = 0
+        self._strict_wait_count = 0
         self._strict_waiting_target_page = None
         self._strict_waiting_window_pages = None
+
+    def _recover_from_targeted_jump_timeout(self, source_model):
+        """Release the failed destination and return to resident geometry."""
+        origin = self._one_shot_jump_origin
+        self._clear_explicit_jump_tracking()
+        self._strict_jump_target_global = None
+        self._strict_jump_until = 0.0
+        self._selected_global_lock_value = None
+        self._selected_global_lock_until = 0.0
+        self._release_page_lock_page = None
+        self._release_page_lock_until = 0.0
+        self._jump_layout_boundary = None
+        self._jump_layout_boundary_identity = None
+        self._masonry_navigation_generation = int(getattr(self, "_masonry_navigation_generation", 0)) + 1
+        self._last_masonry_window_signature = None
+        page_size = source_model.PAGE_SIZE
+        was_same_view = origin is not None and origin[:2] == (source_model, source_model._page_load_generation)
+        original_rank = origin[2] if was_same_view else None
+        original_path = origin[3] if was_same_view else None
+        pages = {page for page, images in source_model._pages.items() if images}
+        page = min(pages, key=lambda candidate: abs(candidate - self._current_page), default=0)
+        self._selected_global_index = None
+        if original_path is not None:
+            row = source_model.get_loaded_row_for_global_index(original_rank)
+            image = source_model.get_image_at_row(row)
+            if image is None or image.path != original_path:
+                row = source_model.get_loaded_row_for_path(original_path)
+            if row >= 0:
+                self._selected_global_index = source_model.get_global_index_for_row(row)
+                page = self._selected_global_index // page_size
+                proxy_index = self.model().mapFromSource(source_model.index(row, 0))
+                if proxy_index.isValid() and proxy_index != self.currentIndex():
+                    self.set_current_index_preserving_virtual_selection(proxy_index)
+        self._current_page = page
+        source_model.prepare_target_window(
+            page * page_size, sync_target_page=False, include_buffer=False,
+            emit_update=False, restart_enrichment=False,
+        )
+        item = self._get_masonry_item_for_global_index(
+            self._selected_global_index if self._selected_global_index is not None else page * page_size
+        )
+        scrollbar = self.verticalScrollBar()
+        y = item['y'] if item is not None else self._get_strict_canonical_scroll_for_global(
+            page * page_size, source_model=source_model,
+        )
+        if y is not None:
+            previous = scrollbar.blockSignals(True)
+            try:
+                scrollbar.setValue(max(0, min(int(y), scrollbar.maximum())))
+            finally:
+                scrollbar.blockSignals(previous)
+        self._last_stable_scroll_value = scrollbar.value()
+        self._masonry_recalc_timer.start(0)
+        self.viewport().update()
 
     def _run_one_shot_targeted_jump_finalize(self, token: int | None = None):
         import time as _t
@@ -375,35 +430,37 @@ class ImageListViewInteractionMixin:
             self._cancel_one_shot_targeted_jump()
             return
 
-        source_model = (
-            self.model().sourceModel()
-            if self.model() and hasattr(self.model(), "sourceModel")
-            else self.model()
-        )
+        proxy_model = self.model()
+        source_model = proxy_model.sourceModel() if hasattr(proxy_model, "sourceModel") else proxy_model
         if source_model is None:
             self._cancel_one_shot_targeted_jump()
             return
 
+        page_size = source_model.PAGE_SIZE
+        target_page = target_global // page_size
         target_item = self._get_masonry_item_for_global_index(int(target_global))
         identity = self._get_masonry_submission_service().current_request_identity()
         if getattr(self, "_masonry_applied_request_identity", None) != identity:
             target_item = None
-        if target_item is None:
-            attempts = int(getattr(self, "_one_shot_jump_attempts", 0) or 0) + 1
-            self._one_shot_jump_attempts = attempts
-            try:
-                if hasattr(source_model, "_request_page_load"):
-                    page_size = int(getattr(source_model, "PAGE_SIZE", 1000) or 1000)
-                    source_model._request_page_load(max(0, int(target_global) // max(1, page_size)))
-                    if source_model._pages.get(int(target_global) // max(1, page_size)) and not self._masonry_calculating:
-                        self._last_masonry_window_signature = None
-                        self._masonry_recalc_timer.start(0)
-            except Exception:
-                pass
-            if attempts <= 300:
-                QTimer.singleShot(100, self, lambda token=active_token: self._run_one_shot_targeted_jump_finalize(token))
-            else:
-                self._cancel_one_shot_targeted_jump()
+        mapping_ready = getattr(proxy_model, "has_current_page_mapping", None)
+        target_index = QModelIndex()
+        if target_item is not None and (mapping_ready is None or mapping_ready()):
+            row = source_model.get_loaded_row_for_global_index(target_global)
+            if row >= 0:
+                source_index = source_model.index(row, 0)
+                target_index = (proxy_model.mapFromSource(source_index)
+                                if hasattr(proxy_model, "mapFromSource") else source_index)
+        if not target_index.isValid():
+            if not self._has_pending_explicit_jump_hold():
+                print(f"[NAV] Timed out waiting for rank {target_global}; returning to a resident page")
+                self._recover_from_targeted_jump_timeout(source_model)
+                return
+            if not source_model._pages.get(target_page):
+                source_model._request_page_load(target_page)
+            elif target_item is None and not self._masonry_calculating:
+                self._last_masonry_window_signature = None
+                self._masonry_recalc_timer.start(0)
+            QTimer.singleShot(100, self, lambda token=active_token: self._run_one_shot_targeted_jump_finalize(token))
             return
 
         try:
@@ -412,10 +469,8 @@ class ImageListViewInteractionMixin:
             item_top = int(target_item.get("y", 0))
             item_center_y = item_top + int(target_item.get("height", 0)) // 2
             if reason in {"page_input", "page_drag"}:
-                page_size = int(getattr(source_model, "PAGE_SIZE", 1000) or 1000)
-                target_page = max(0, int(target_global) // max(1, page_size))
-                page_start = int(target_page) * max(1, page_size)
-                page_end = page_start + max(1, page_size)
+                page_start = target_page * page_size
+                page_end = page_start + page_size
                 page_top = item_top
                 try:
                     for it in (self._masonry_items or []):
@@ -449,34 +504,20 @@ class ImageListViewInteractionMixin:
             except Exception:
                 pass
 
-        if reason in {"startup_restore", "page_drag", "index_input", "delete_restore"}:
+        if (reason in {"startup_restore", "page_drag", "index_input", "delete_restore"}
+                or self.currentIndex() != target_index):
             try:
-                loaded_row = -1
-                if hasattr(source_model, "get_loaded_row_for_global_index"):
-                    loaded_row = int(source_model.get_loaded_row_for_global_index(int(target_global)))
-                if loaded_row >= 0:
-                    src_idx = source_model.index(loaded_row, 0)
-                    proxy_model = self.model()
-                    proxy_idx = (
-                        proxy_model.mapFromSource(src_idx)
-                        if proxy_model and hasattr(proxy_model, "mapFromSource")
-                        else src_idx
-                    )
-                    if proxy_idx.isValid():
-                        # The explicit commit below owns viewer/editor loading.
-                        # Keep selection signals for the list's bookkeeping,
-                        # but do not load the same media in both paths.
-                        self._committing_jump_selection = True
-                        try:
-                            self.set_current_index_preserving_virtual_selection(proxy_idx)
-                        finally:
-                            self._committing_jump_selection = False
-                        self._commit_navigation_index(proxy_idx)
+                # The explicit commit owns viewer/editor loading. Keep
+                # selection signals for the list's bookkeeping.
+                self._committing_jump_selection = True
+                try:
+                    self.set_current_index_preserving_virtual_selection(target_index)
+                finally:
+                    self._committing_jump_selection = False
+                self._commit_navigation_index(target_index)
             except Exception:
                 pass
 
-        page_size = int(getattr(source_model, "PAGE_SIZE", 1000) or 1000)
-        target_page = max(0, int(target_global) // max(1, page_size))
         arm_stabilization = getattr(self, "_arm_post_jump_stabilization", None)
         if callable(arm_stabilization):
             try:
@@ -549,7 +590,14 @@ class ImageListViewInteractionMixin:
                 probe = self._jump_stall_probe = UIStallProbe(self)
             probe.start(f"{reason} target={target_global}")
 
+        origin = getattr(self, "_one_shot_jump_origin", None)
+        if origin is None or origin[:2] != (source_model, source_model._page_load_generation):
+            rank = self._current_global_from_current_index(source_model)
+            row = source_model.get_loaded_row_for_global_index(rank) if rank is not None else -1
+            image = source_model.get_image_at_row(row)
+            origin = (source_model, source_model._page_load_generation, rank, image.path if image else None)
         self._cancel_one_shot_targeted_jump()
+        self._one_shot_jump_origin = origin
         self._cancel_exact_jump_settle()
         # Explicit navigation supersedes resize/edge ownership of the old
         # viewport. Otherwise a queued neighbor update can return to that old
@@ -728,7 +776,6 @@ class ImageListViewInteractionMixin:
         self._one_shot_jump_reason = str(reason)
         token = int(getattr(self, "_one_shot_jump_token", 0) or 0) + 1
         self._one_shot_jump_token = token
-        self._one_shot_jump_attempts = 0
         self._last_masonry_window_signature = None
         # Return from the input handler before collecting layout data or
         # touching Qt geometry. Page reads themselves are always asynchronous.

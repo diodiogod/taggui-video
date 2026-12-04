@@ -282,7 +282,7 @@ class ImageListView(
         self._one_shot_jump_target_global = None
         self._one_shot_jump_reason = None
         self._one_shot_jump_token = 0
-        self._one_shot_jump_attempts = 0
+        self._one_shot_jump_origin = None
         self._resize_anchor_page = None
         self._resize_anchor_target_global = None
         self._resize_anchor_until = 0.0

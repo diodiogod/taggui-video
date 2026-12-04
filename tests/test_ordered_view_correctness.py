@@ -148,3 +148,34 @@ def test_cached_random_rank_avoids_repeating_dataset_random_function(indexed):
     finally:
         indexed.conn.set_trace_callback(None)
     assert not any('COUNT(*) FROM images' in statement for statement in traced)
+
+
+@pytest.mark.parametrize('filter_sql', ['', 'is_video = 0'])
+def test_random_jump_reuses_order_during_dimension_enrichment(indexed, filter_sql):
+    query = dict(sort_field='RANDOM()', sort_dir='ASC', random_seed=42, filter_sql=filter_sql)
+    before = indexed.get_page(0, 30, **query)
+    other = ImageIndexDB(indexed._directory_path)
+    try:
+        other.conn.execute('UPDATE images SET width=200, height=100')
+        other.conn.commit()
+        # Hold an unrelated uncommitted write while the jump reads from the
+        # existing order. Rebuilding here would need SQLite write ownership.
+        other.conn.execute('UPDATE images SET thumbnail_cached=1')
+        indexed.conn.execute('PRAGMA busy_timeout=1')
+        traced = []
+        indexed.conn.set_trace_callback(traced.append)
+        after = indexed.get_page(1, 10, **query)
+        assert [row['id'] for row in after] == [row['id'] for row in before[10:20]]
+        assert all(row['width'] == 200 for row in after)
+        assert indexed.get_rank_of_image(after[0]['file_name'], **query) == 10
+        assert indexed.get_placeholder_files_in_range(10, 20, **query) == []
+        assert not any('ROW_NUMBER()' in sql or 'OFFSET' in sql or 'UPDATE meta' in sql for sql in traced)
+        other.conn.rollback()
+
+        other.conn.execute("UPDATE images SET file_name='renamed.png', is_video=1 WHERE id=?",
+                           (after[0]['id'],))
+        other.conn.commit()
+        assert indexed.get_page(0, 30, **query) == indexed.get_page(0, 30, _direct_order=True, **query)
+    finally:
+        indexed.conn.set_trace_callback(None)
+        other.close()

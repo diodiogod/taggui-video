@@ -139,6 +139,7 @@ def test_resident_upper_page_is_visible_even_with_unknown_dimensions():
         _idle_preload_timer=SimpleNamespace(isActive=lambda: False, start=lambda delay: None),
         _enforce_locked_selected_global=lambda source: None,
         _schedule_rebind_current_index_to_selected_global=lambda: None,
+        _rebind_current_index_to_selected_global=lambda **kwargs: True,
         _get_masonry_incremental_service=lambda: incremental,
         _has_pending_explicit_jump_hold=lambda: False,
         _masonry_cached_dataset_identity=(id(source), 1),
