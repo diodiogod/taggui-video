@@ -1,6 +1,6 @@
 #!/bin/bash
 
-clear
+clear 2>/dev/null || true
 echo ""
 echo ""
 echo "         █████████╗  █████╗    ██████╗    ██████╗   ██╗   ██╗  ██╗"
@@ -87,14 +87,26 @@ else
     fi
 fi
 
-# Check Python
-if ! command -v python3 &> /dev/null; then
-    echo "ERROR: Python3 not installed. Please install Python 3.10+"
+# Check Python (PyTorch 2.7.1 supports Python 3.10-3.13, not 3.14+)
+is_supported_python() {
+    "$1" -c "import sys; raise SystemExit(0 if (3, 10) <= sys.version_info[:2] <= (3, 13) else 1)" >/dev/null 2>&1
+}
+
+PYTHON_BIN=""
+for candidate in python3 python3.12 python3.11 python3.10 python3.13; do
+    if command -v "$candidate" &> /dev/null && is_supported_python "$candidate"; then
+        PYTHON_BIN="$candidate"
+        break
+    fi
+done
+
+if [ -z "$PYTHON_BIN" ]; then
+    echo "ERROR: Supported Python (3.10-3.13) not found. PyTorch $TORCH_VERSION does not support Python 3.14+."
     exit 1
 fi
 
-PYVER=$(python3 --version 2>&1 | awk '{print $2}')
-echo "Found Python $PYVER"
+PYVER=$("$PYTHON_BIN" --version 2>&1 | awk '{print $2}')
+echo "Found Python $PYVER ($PYTHON_BIN)"
 
 # Check if requirements.txt exists
 if [ ! -f requirements.txt ]; then
@@ -114,7 +126,7 @@ if [ ! -f "$VENV_PATH/bin/activate" ]; then
         echo "Found virtual environment in parent directory"
     else
         echo "Creating virtual environment..."
-        python3 -m venv "$VENV_PATH" >> "$LOGFILE" 2>&1 || {
+        "$PYTHON_BIN" -m venv "$VENV_PATH" >> "$LOGFILE" 2>&1 || {
             echo "ERROR: Failed to create venv"
             exit 1
         }
@@ -129,6 +141,13 @@ source "$VENV_PATH/bin/activate" || {
     echo "ERROR: Failed to activate virtual environment"
     exit 1
 }
+
+if ! is_supported_python python; then
+    VENV_PYVER=$(python --version 2>&1 | awk '{print $2}')
+    echo "ERROR: Existing virtual environment '$VENV_PATH' uses unsupported Python $VENV_PYVER (requires 3.10-3.13)."
+    echo "Remove '$VENV_PATH' and re-run ./start_linux.sh to recreate it with $PYTHON_BIN ($PYVER)."
+    exit 1
+fi
 
 # Only install when the venv is new, requirements changed, or user refreshes Torch
 SHOULD_INSTALL=0

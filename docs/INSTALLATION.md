@@ -14,7 +14,7 @@ The intended workflow is:
 
 Before you start, make sure you have:
 
-- Python 3.10 or newer
+- Python 3.10–3.13 (PyTorch 2.7.1 does not support Python 3.14+)
 - `git` if you want the launcher to pull updates automatically
 
 For the default launcher path, you do not need to create a virtual environment manually.
@@ -139,7 +139,7 @@ For video editing workflows, make sure `ffmpeg` is installed and available on yo
 
 ## Common Setup Problems
 
-- `Python not installed`: install Python 3.10 or newer
+- `Python not installed`: install Python 3.10–3.13
 - `requirements.txt not found`: run the launcher from the project root
 - launcher reused an old environment after update: launch again so it can detect the new `requirements.txt` fingerprint, or run `pip install -r requirements.txt` manually if you are bypassing the launcher
 - launcher falls back to CPU because it cannot parse the NVIDIA driver: rerun with `--refresh-torch --cuda=cu128` if you know the machine should use the CUDA 12.8 wheel channel
