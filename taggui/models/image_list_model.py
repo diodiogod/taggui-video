@@ -22,7 +22,7 @@ import json
 from PySide6.QtCore import (QAbstractListModel, QItemSelectionModel, QModelIndex,
                             QMimeData, QPoint, QRect, QSize, Qt, QUrl, Signal,
                             Slot, QEvent, QMetaObject, Q_ARG, QTimer)
-from PySide6.QtGui import QIcon, QImage, QImageReader, QPixmap
+from PySide6.QtGui import QIcon, QImage, QImageIOHandler, QImageReader, QPixmap
 from PySide6.QtWidgets import QMessageBox, QApplication, QProgressDialog
 from PIL import Image as pilimage  # Import Pillow's Image class
 from concurrent.futures import CancelledError, ThreadPoolExecutor
@@ -485,34 +485,58 @@ def _thumbnail_clip_rect(crop: QRect | None, size: QSize) -> QRect:
     return clip
 
 
+def _needs_thumbnail_dimensions(image: Image) -> bool:
+    dimensions = image.valid_dimensions()
+    return dimensions is None or dimensions == (512, 512)
+
+
+def _displayed_reader_size(reader: QImageReader) -> tuple[int, int]:
+    size = reader.size()
+    if reader.transformation().value & QImageIOHandler.Transformation.TransformationRotate90.value:
+        size.transpose()
+    return size.toTuple()
+
+
+def _read_cached_thumbnail_source_size(path: Path) -> tuple[int, int] | None:
+    """Recover source dimensions from the header of an already cached still."""
+    try:
+        if path.suffix.lower() == '.jxl':
+            return get_jxl_size(path)
+        reader = QImageReader(str(path))
+        reader.setDecideFormatFromContent(True)
+        return _displayed_reader_size(reader)
+    except (OSError, ValueError):
+        return None
+
+
 @synchronized_media_file
 def load_thumbnail_data(
-    image_path: Path, crop: QRect, thumbnail_width: int, is_video: bool
+    image_path: Path, crop: QRect, thumbnail_width: int, is_video: bool, *, need_dimensions=False
 ) -> tuple[QImage | None, bool, tuple[int, int] | None, Path]:
     """Keep decoded pixels tied to the source version, including deferred saves."""
     try:
         source = image_path.stat()
     except OSError:
         source = None
-    result = _decode_thumbnail_data(image_path, crop, thumbnail_width, is_video)
+    result = _decode_thumbnail_data(image_path, crop, thumbnail_width, is_video, need_dimensions=need_dimensions)
     qimage, cached, dimensions, resolved_path = result
     if source is not None and not cached and qimage is not None and not qimage.isNull():
         try:
             current = image_path.stat()
             if (source.st_mtime_ns, source.st_size) != (current.st_mtime_ns, current.st_size):
-                return None, False, dimensions, resolved_path
+                return None, False, None, resolved_path
             # Path repair has separate ownership. Never stamp original pixels
             # with metadata obtained from a replacement or derived file.
             if resolved_path == image_path:
                 qimage.setText('taggui_source', json.dumps(
                     [str(image_path), source.st_mtime_ns, source.st_size, source.st_mtime]))
         except OSError:
-            return None, False, dimensions, resolved_path
+            return None, False, None, resolved_path
     return result
 
 
 def _decode_thumbnail_data(
-    image_path: Path, crop: QRect, thumbnail_width: int, is_video: bool
+    image_path: Path, crop: QRect, thumbnail_width: int, is_video: bool, *, need_dimensions=False
 ) -> tuple[QImage | None, bool, tuple[int, int] | None, Path]:
     """
     Load thumbnail data (can run in background thread - uses QImage which IS thread-safe).
@@ -548,7 +572,10 @@ def _decode_thumbnail_data(
                 # Load directly as QImage (thread-safe, no QIcon/QPixmap needed)
                 cached_qimage = QImage(str(cache_path))
             if cached_qimage is not None and not cached_qimage.isNull():
-                return (cached_qimage, True, None, image_path)  # Cache hit! (No original dims from cache)
+                dimensions = None
+                if need_dimensions and not is_video:
+                    dimensions = _read_cached_thumbnail_source_size(image_path)
+                return cached_qimage, True, dimensions, image_path
     except Exception:
         pass  # Cache check failed, fall through to generation
 
@@ -582,7 +609,7 @@ def _decode_thumbnail_data(
             image_reader = QImageReader(str(resolved_path))
             # Rotate the image based on the orientation tag.
             image_reader.setAutoTransform(True)
-            original_size = tuple(image_reader.size().toTuple())
+            original_size = _displayed_reader_size(image_reader)
             crop = _thumbnail_clip_rect(crop, image_reader.size())
             image_reader.setClipRect(crop)
             # Read as QImage (thread-safe)
@@ -602,7 +629,7 @@ def _decode_thumbnail_data(
                         resolved_path = repaired_path
                         image_reader = QImageReader(str(resolved_path))
                         image_reader.setAutoTransform(True)
-                        original_size = tuple(image_reader.size().toTuple())
+                        original_size = _displayed_reader_size(image_reader)
                         if not crop:
                             crop = QRect(QPoint(0, 0), image_reader.size())
                         image_reader.setClipRect(crop)
@@ -5505,12 +5532,7 @@ class ImageListModel(QAbstractListModel):
                 except Exception:
                     pass  # Can't check cache, submit to worker
 
-            future = self._load_executor.submit_priority(
-                10,
-                self._load_thumbnail_worker, idx, image.path, image.crop,
-                self.thumbnail_generation_width, image.is_video
-            )
-            self._track_thumbnail_future(idx, image.path, future)
+            self.queue_thumbnail_load(idx)
             submitted += 1
 
         if checked < total_images:
@@ -5524,28 +5546,44 @@ class ImageListModel(QAbstractListModel):
         self._cache_report_timer.timeout.connect(self._report_cache_progress)
         self._cache_report_timer.start(30000)  # 30 seconds
 
-    def queue_thumbnail_load(self, idx: int):
-        """Queue a single thumbnail for async loading (non-blocking)."""
-        if idx < 0 or idx >= len(self.images):
+    def queue_thumbnail_load(self, idx: int, *, visible=False):
+        """Share one decode between normal-mode preload and visible paint."""
+        if self._shutdown_requested or self._load_executor is None or not 0 <= idx < len(self.images):
             return
-
         image = self.images[idx]
-
-        # Skip if already loaded or loading
         if image.thumbnail or image.thumbnail_qimage:
+            if visible:
+                self._post_thumbnail_ready(idx, image.path, (-1, -1))
             return
-
+        crop_key = _thumbnail_crop_key(image.crop)
         with self._thumbnail_lock:
-            if idx in self._thumbnail_futures:
-                return  # Already queued
+            entry = self._thumbnail_futures.get(idx)
+            if entry and entry[1:] == (image.path, crop_key):
+                future = entry[0]
+                if visible:
+                    self._load_executor.promote(future, 0)
+            else:
+                future = self._load_executor.submit_priority(
+                    0 if visible else 10, self._load_thumbnail_worker, idx, image.path,
+                    image.crop, self.thumbnail_generation_width, image.is_video,
+                    _needs_thumbnail_dimensions(image),
+                )
+                self._track_thumbnail_future(idx, image.path, future, crop_key)
+            if visible and not getattr(future, '_repaint_requested', False):
+                future._repaint_requested = True
+                future.add_done_callback(lambda done: self._notify_visible_thumbnail(idx, done))
 
-        # Submit async load
-        future = self._load_executor.submit_priority(
-            10,
-            self._load_thumbnail_worker, idx, image.path, image.crop,
-            self.thumbnail_generation_width, image.is_video
+    def _notify_visible_thumbnail(self, row, future):
+        if not self._shutdown_requested and not future.cancelled() and future.exception() is None:
+            path = future.result()
+            if path is not None:
+                self._post_thumbnail_ready(row, path, (-1, -1))
+
+    def _post_thumbnail_ready(self, row, path, dimensions):
+        QMetaObject.invokeMethod(
+            self, "_notify_thumbnail_ready", Qt.ConnectionType.QueuedConnection,
+            Q_ARG(int, row), Q_ARG(int, dimensions[0]), Q_ARG(int, dimensions[1]), Q_ARG(str, str(path)),
         )
-        self._track_thumbnail_future(idx, image.path, future)
 
     def queue_paginated_thumbnail_load(self, global_index: int, *, priority=10) -> bool:
         """Submit paginated thumbnail I/O without converting its result on the UI thread."""
@@ -5583,20 +5621,21 @@ class ImageListModel(QAbstractListModel):
                 self._thumbnail_futures.pop(job_key, None)
             submit = getattr(executor, 'submit_priority', None)
             future = (submit(priority, self._load_thumbnail_async, image.path,
-                             image.crop, image.is_video, global_index) if submit else executor.submit(
+                             image.crop, image.is_video, _needs_thumbnail_dimensions(image), global_index) if submit else executor.submit(
                 self._load_thumbnail_async,
                 image.path,
                 image.crop,
                 image.is_video,
+                _needs_thumbnail_dimensions(image),
                 global_index,
             ))
             self._thumbnail_futures[job_key] = (future, image.path, crop_key)
         return True
 
-    def _track_thumbnail_future(self, idx: int, path: Path, future):
+    def _track_thumbnail_future(self, idx: int, path: Path, future, crop_key=None):
         """Register a thumbnail task before allowing completion cleanup."""
         with self._thumbnail_lock:
-            self._thumbnail_futures[idx] = (future, path)
+            self._thumbnail_futures[idx] = (future, path, crop_key)
         future.add_done_callback(
             lambda completed, row=idx: self._forget_thumbnail_future(row, completed)
         )
@@ -5927,13 +5966,15 @@ class ImageListModel(QAbstractListModel):
             with self._cache_flush_lock:
                 self._cache_flush_scheduled = False
 
-    def _load_thumbnail_worker(self, idx: int, path: Path, crop: QRect, width: int, is_video: bool):
+    def _load_thumbnail_worker(self, idx: int, path: Path, crop: QRect, width: int, is_video: bool, need_dimensions=False):
         """Worker function that runs in background thread to load thumbnail data (QImage)."""
         if self._shutdown_requested:
             return
         try:
             # Load QImage in background thread (thread-safe, I/O bound)
-            qimage, was_cached, _, resolved_path = load_thumbnail_data(path, crop, width, is_video)
+            qimage, was_cached, dimensions, resolved_path = load_thumbnail_data(
+                path, crop, width, is_video, need_dimensions=need_dimensions
+            )
 
             if qimage and not qimage.isNull():
                 # In the common case the row has not moved since submission.
@@ -5953,9 +5994,11 @@ class ImageListModel(QAbstractListModel):
                     img._thumbnail_crop_key = _thumbnail_crop_key(crop)
                     img._last_thumbnail_was_cached = was_cached
 
-                # DON'T emit dataChanged - let Qt request thumbnails on-demand
-                # Emitting 1147 dataChanged signals floods the event queue
-                # Qt will call data() when it needs to paint visible items
+                    if need_dimensions and dimensions and min(dimensions) > 0 and img.dimensions != dimensions:
+                        self._post_thumbnail_ready(idx, resolved_path, dimensions)
+                    return resolved_path
+                # A crop edit discarded these pixels. Let a waiting view request its new crop.
+                return path
         except Exception as e:
             print(f"Error in thumbnail worker for {path}: {e}")
             import traceback
@@ -6248,14 +6291,21 @@ class ImageListModel(QAbstractListModel):
             if idx < 0:
                 return
         image = self.get_image_at_row(idx)
-        if path and (image is None or image.path != Path(path)):
-            # A sort/filter/reset can give this global position a different
-            # path. Never persist stale completion dimensions on that image.
-            return
+        if path:
+            target = Path(path)
+            if image is None or image.path != target:
+                if self._paginated_mode:
+                    return
+                # Normally the row is still valid. If a sort moves it during
+                # decode, deliver to the same media without repainting its old row.
+                idx = self.get_loaded_row_for_path(target)
+                if idx < 0:
+                    return
+                image = self.get_image_at_row(idx)
         
         if image and width > 0 and height > 0:
             # Update dimensions if missing
-            if not image.dimensions or image.dimensions[0] is None or image.dimensions[1] is None:
+            if _needs_thumbnail_dimensions(image) and image.dimensions != (width, height):
                 # print(f"[JIT] Updating dimensions for {image.path.name}: {width}x{height}")
                 image.dimensions = (width, height)
 
@@ -6271,6 +6321,11 @@ class ImageListModel(QAbstractListModel):
                         except Exception:
                             pass
                 
+                else:
+                    with self._aspect_ratio_cache_lock:
+                        if idx < len(self._aspect_ratio_cache):
+                            self._aspect_ratio_cache[idx] = image.thumbnail_aspect_ratio
+
                 # Update DB in background 
                 db = self._db
                 save_executor = self._save_executor
@@ -6307,28 +6362,15 @@ class ImageListModel(QAbstractListModel):
             if not self._thumbnail_batch_timer.isActive():
                 self._thumbnail_batch_timer.start()
 
-    def _load_thumbnail_async(self, path: Path, crop, is_video: bool, global_index: int):
+    def _load_thumbnail_async(self, path: Path, crop, is_video: bool, need_dimensions: bool, global_index: int):
         """Load thumbnail in background thread, then notify UI."""
         try:
             qimage, was_cached, original_size, _resolved_path = load_thumbnail_data(
-                path, crop, self.thumbnail_generation_width, is_video
+                path, crop, self.thumbnail_generation_width, is_video, need_dimensions=need_dimensions
             )
             
-            width = -1
-            height = -1
-            if original_size:
-                 width, height = original_size
-                 
-            # Notify main thread that thumbnail is ready
-            QMetaObject.invokeMethod(
-                self,
-                "_notify_thumbnail_ready",
-                Qt.ConnectionType.QueuedConnection,
-                Q_ARG(int, global_index),
-                Q_ARG(int, width),
-                Q_ARG(int, height),
-                Q_ARG(str, str(path)),
-            )
+            dimensions = original_size if original_size and qimage is not None and not qimage.isNull() else (-1, -1)
+            self._post_thumbnail_ready(global_index, path, dimensions)
             return qimage, was_cached
         except Exception as e:
             print(f"[THUMBNAIL ASYNC] Error loading {path.name}: {e}")
@@ -6571,41 +6613,11 @@ class ImageListModel(QAbstractListModel):
 
                 return thumbnail
 
-            # Async loading for:
-            # 1. Pagination mode (always async)
-            # 2. Videos in ANY mode (cv2.VideoCapture can block for seconds)
-            # In normal mode for images: preloading needs synchronous loads to work
-            if not self._paginated_mode and not image.is_video:
-                # Normal mode for images: Load synchronously (enables preloading to work)
-                try:
-                    qimage, was_cached, _, resolved_path = load_thumbnail_data(
-                        image.path, image.crop, self.thumbnail_generation_width, image.is_video
-                    )
+            if not self._paginated_mode:
+                self.queue_thumbnail_load(row, visible=True)
+                return self._get_placeholder_icon()
 
-                    if qimage and not qimage.isNull():
-                        if resolved_path != image.path:
-                            image.path = resolved_path
-                        pixmap = QPixmap.fromImage(qimage)
-                        thumbnail = QIcon(pixmap)
-                        image.thumbnail = thumbnail
-                        image._thumbnail_crop_key = current_crop_key
-                        image._last_thumbnail_was_cached = was_cached
-
-                        # Save to disk cache in background thread if not from cache
-                        if not was_cached:
-                            self._queue_thumbnail_save(image.path, None,
-                                self.thumbnail_generation_width, qimage, image.crop)
-
-                        return thumbnail
-                except Exception as e:
-                    print(f"[THUMBNAIL ERROR] Failed to load thumbnail for {image.path.name}: {e}")
-                    import traceback
-                    traceback.print_exc()
-
-                # print(f"[DATA DEBUG] Returning None for row {row}")
-                return None
-
-            # Async loading with placeholders for paginated rows and videos.
+            # Async loading with placeholders for paginated rows.
             # _thumbnail_futures stores the future, path, and crop signature so
             # row remaps reuse work, while crop edits reject stale results.
             job_key = image.path
@@ -6668,6 +6680,7 @@ class ImageListModel(QAbstractListModel):
                         image.path,
                         image.crop,
                         image.is_video,
+                        _needs_thumbnail_dimensions(image),
                         global_index
                     )
                     self._thumbnail_futures[job_key] = (

@@ -1,9 +1,11 @@
 from pathlib import Path
 from concurrent.futures import Future
+import os
 import sys
 import threading
 from types import MethodType
 
+import pytest
 from PySide6.QtCore import QRect
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -213,3 +215,179 @@ def test_restart_thumbnail_preload_cancels_outside_callback_lock(monkeypatch):
     assert future.cancelled()
     assert lock_available == [True]
     assert tracker._thumbnail_futures == {}
+
+@pytest.mark.parametrize('indexed_dimensions', [None, (512, 512)])
+def test_cached_portrait_repairs_missing_dimensions_through_masonry_view(
+    tmp_path, monkeypatch, indexed_dimensions
+):
+    from PIL import Image as PilImage
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor, QImage
+    from PySide6.QtTest import QTest
+    from models import image_list_model
+    from models.proxy_image_list_model import ProxyImageListModel
+    from qt_test_helpers import APP, pump, dispose_widget, dispose_qobject
+    from utils.image import Image
+    from utils.settings import settings
+    from utils.thumbnail_cache import get_thumbnail_cache
+    from widgets.image_list_view import ImageListView
+
+    source = ImageListModel(96, ',')
+    proxy = ProxyImageListModel(source, None, ',')
+    source.proxy_image_list_model = proxy
+    path = tmp_path / 'portrait.jpg'
+    pixels = QImage(240, 320, QImage.Format_RGB32)
+    pixels.fill(QColor('lime'))
+    photo = PilImage.new('RGB', (320, 240), 'lime')
+    exif = photo.getexif()
+    exif[274] = 6  # 90-degree rotation makes the stored landscape a visible portrait.
+    photo.save(path, exif=exif)
+    cache = get_thumbnail_cache()
+    assert cache.save_thumbnail_qimage(path, path.stat().st_mtime, source.thumbnail_generation_width,
+                                       pixels.scaledToWidth(source.thumbnail_generation_width))
+    image = Image(path, indexed_dimensions)
+    source._paginated_mode = True
+    source._bootstrap_complete = True
+    source._total_count = 1
+    source._directory_path = tmp_path
+    source._pages = {0: [image]}
+    source._page_load_order = [0]
+    entered, release = threading.Event(), threading.Event()
+    read_size = image_list_model._read_cached_thumbnail_source_size
+
+    def slow_size(path):
+        entered.set()
+        assert release.wait(8)
+        return read_size(path)
+
+    monkeypatch.setattr(image_list_model, '_read_cached_thumbnail_source_size', slow_size)
+    assert Path(settings.fileName()).resolve() == Path(os.environ['TAGGUI_SETTINGS_PATH']).resolve()
+    original_value = settings.value
+    test_settings = {'image_list_view_mode': 'icon', 'image_list_thumbnail_size': 96}
+
+    def masonry_settings(key, *args, **kwargs):
+        if key in test_settings:
+            return test_settings[key]
+        return original_value(key, *args, **kwargs)
+
+    monkeypatch.setattr(settings, 'value', masonry_settings)
+    view = ImageListView(None, proxy, ',', 96)
+    assert view.use_masonry and not view.use_virtual_list
+    source.image_list_selection_model = view.selectionModel()
+    view.setGeometry(90, 120, 420, 360)
+    if APP.platformName() == 'windows':
+        view.setWindowFlag(Qt.WindowStaysOnTopHint)
+
+    def capture_tile():
+        rect = view.visualRect(proxy.index(0, 0))
+        origin = view.viewport().mapToGlobal(rect.topLeft())
+        screen = APP.screenAt(origin)
+        return screen.grabWindow(0, origin.x(), origin.y(), rect.width(), rect.height()).toImage()
+
+    def has_color(color, fractions):
+        capture = capture_tile()
+        if capture.isNull():
+            return False
+        expected = color.getRgb()[:3]
+        for fraction in fractions:
+            pixel = capture.pixelColor(capture.width() // 2, int(capture.height() * fraction))
+            if any(abs(a - b) > 30 for a, b in zip(pixel.getRgb()[:3], expected)):
+                return False
+        return True
+
+    try:
+        view.show()
+        view.raise_()
+        view._calculate_masonry_layout()
+        pump(entered.is_set)
+        pump(lambda: view.visualRect(proxy.index(0, 0)).isValid())
+        before = view.visualRect(proxy.index(0, 0))
+        assert before.isValid() and abs(before.height() - before.width()) <= 2
+        if APP.platformName() == 'windows':
+            pump(lambda: has_color(QColor(40, 40, 40), (.5,)))
+
+        pump(lambda: not view._masonry_calculating and not view._resize_timer.isActive())
+        QTest.mouseClick(view.viewport(), Qt.LeftButton, pos=before.center())
+        assert view.currentIndex().data(Qt.UserRole) is image
+        assert view._selected_global_index == 0
+        release.set()
+        pump(lambda: image.dimensions == (240, 320))
+
+        def portrait_tile():
+            rect = view.visualRect(proxy.index(0, 0))
+            return rect.width() > 0 and abs(rect.height() / rect.width() - 4 / 3) < .04
+
+        pump(portrait_tile)
+        if APP.platformName() == 'windows':
+            pump(lambda: has_color(QColor('lime'), (.1, .5, .9)))
+        assert view.currentIndex().data(Qt.UserRole) is image
+        assert view._selected_global_index == 0
+    finally:
+        release.set()
+        source._load_executor.shutdown(wait=True, cancel_futures=True)
+        view._masonry_executor.shutdown(wait=True, cancel_futures=True)
+        source.shutdown_background_workers()
+        dispose_widget(view)
+        dispose_qobject(proxy)
+        dispose_qobject(source)
+
+
+def test_normal_paint_reuses_preload_while_decode_is_blocked(tmp_path, monkeypatch):
+    from PySide6.QtCore import QSize, Qt
+    from PySide6.QtGui import QColor, QImage
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QListView
+    from models import image_list_model
+    from qt_test_helpers import APP, assert_capture_contains_color, pump, dispose_qobject, dispose_widget
+    from utils.image import Image
+
+    path = tmp_path / 'normal.png'
+    pixels = QImage(32, 64, QImage.Format_RGB32)
+    pixels.fill(QColor('blue'))
+    assert pixels.save(str(path))
+    model = ImageListModel(96, ',')
+    model.images = [Image(path, (32, 64))]
+    view = QListView()
+    view.setModel(model)
+    view.setIconSize(QSize(40, 64))
+    view.resize(360, 280)
+    entered, release = threading.Event(), threading.Event()
+    calls, paints = [], []
+    decode = image_list_model.load_thumbnail_data
+    def slow_decode(*args, **kwargs):
+        calls.append(threading.get_ident())
+        entered.set()
+        assert release.wait(4)
+        return decode(*args, **kwargs)
+    monkeypatch.setattr(image_list_model, 'load_thumbnail_data', slow_decode)
+    model.dataChanged.connect(lambda *_: paints.append(True))
+    try:
+        model.queue_thumbnail_load(0)
+        assert entered.wait(2)
+        index = model.index(0, 0)
+        view.show()
+        pump(lambda: view.visualRect(index).isValid())
+        QTest.mouseClick(view.viewport(), Qt.LeftButton, pos=view.visualRect(index).center())
+        assert view.currentIndex().data(Qt.UserRole) is model.images[0]
+        for _ in range(2):
+            assert model.data(index, Qt.DecorationRole) is model._get_placeholder_icon()
+        assert len(calls) == 1 and calls[0] != threading.get_ident()
+        release.set()
+        pump(lambda: bool(paints))
+        icon = model.data(index, Qt.DecorationRole)
+        assert icon.pixmap(32, 64).toImage().pixelColor(16, 32) == QColor('blue')
+        assert len(calls) == 1
+        assert view.currentIndex().data(Qt.UserRole) is model.images[0]
+        view.clearSelection()
+        APP.processEvents()
+        assert_capture_contains_color(
+            view.viewport().grab(view.visualRect(index)).toImage(), (0, 0, 255),
+            minimum_fraction=.005,
+        )
+    finally:
+        release.set()
+        model._load_executor.shutdown(wait=True, cancel_futures=True)
+        model._save_executor.shutdown(wait=True, cancel_futures=True)
+        model.shutdown_background_workers()
+        dispose_widget(view)
+        dispose_qobject(model)

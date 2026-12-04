@@ -6,15 +6,13 @@ import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "taggui"))
 from models.image_list_model import ImageListModel
+from utils.image import Image
 
 
 def test_paginated_preload_submits_without_consuming_thumbnail_result(tmp_path):
     submitted = []
     future = Future()
-    image = SimpleNamespace(
-        path=tmp_path / 'image.png', crop=None, is_video=False,
-        thumbnail=None, thumbnail_qimage=None,
-    )
+    image = Image(tmp_path / 'image.png', None)
     model = SimpleNamespace(
         _paginated_mode=True, _pause_thumbnail_loading=False,
         PAGE_SIZE=1000, _pages={4: [image]},

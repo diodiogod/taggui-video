@@ -2403,7 +2403,7 @@ class MainWindow(QMainWindow):
                 media_path = Path(selected_media_path)
                 if self.directory_path is not None:
                     try:
-                        display_path = str(media_path.resolve().relative_to(self.directory_path.resolve()))
+                        display_path = str(media_path.relative_to(self.directory_path))
                     except Exception:
                         display_path = media_path.name
                 else:
@@ -2569,12 +2569,17 @@ class MainWindow(QMainWindow):
         folder_path = (path or self.directory_path)
         if folder_path is None:
             return ""
+        cached = getattr(self, '_last_folder_settings_prefix', None)
+        if cached is not None and folder_path == cached[0]:
+            return cached[1]
         try:
             normalized = str(folder_path.resolve()).replace("\\", "/").lower()
         except Exception:
             normalized = str(folder_path).replace("\\", "/").lower()
         digest = hashlib.sha1(normalized.encode("utf-8")).hexdigest()[:20]
-        return f"folder_view_prefs/{digest}"
+        prefix = f"folder_view_prefs/{digest}"
+        self._last_folder_settings_prefix = (folder_path, prefix)
+        return prefix
 
     def _get_folder_view_preferences(self, path: Path) -> tuple[str, str, str, int]:
         """Load folder-specific sort/media preferences."""
