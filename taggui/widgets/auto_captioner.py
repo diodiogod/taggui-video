@@ -57,6 +57,7 @@ from utils.settings_widgets import (FocusedScrollSettingsComboBox,
 from utils.ModelThread import ModelThreadOutputStream
 from utils.utils import pluralize
 from widgets.image_list import ImageList
+from widgets.remote_model_picker import RemoteModelPicker
 
 try:
     from shiboken6 import isValid as _shiboken_is_valid
@@ -453,9 +454,8 @@ class CaptionSettingsForm:
         self.remote_address_line_edit.addItems(endpoints)
         self.api_key_line_edit = SettingsLineEdit(key='api_key', default='')
         self.api_key_line_edit.setEchoMode(self.api_key_line_edit.EchoMode.Password)
-        self.api_model_line_edit = SettingsLineEdit(
-            key='api_model',
-            default='gemini-3-flash-preview',
+        self.api_model_picker = RemoteModelPicker(
+            self.remote_address_line_edit, self.api_key_line_edit,
         )
         self.api_max_tokens_spin_box = FocusedScrollSettingsSpinBox(
             key='api_max_tokens', default=8192, minimum=100, maximum=200000)
@@ -940,7 +940,7 @@ class CaptionSettingsForm:
             self.model_combo_box,
             self.remote_address_line_edit,
             self.api_key_line_edit,
-            self.api_model_line_edit,
+            self.api_model_picker,
             self.api_max_tokens_spin_box,
             self.video_fps_spin_box,
             self.video_max_frames_spin_box,
@@ -1123,7 +1123,7 @@ class CaptionSettingsForm:
         form.addRow('Output format', self.output_format_combo_box)
         form.addRow('OAI Compatible Endpoint', self.remote_address_line_edit)
         form.addRow('API Key', self.api_key_line_edit)
-        form.addRow('API Model Name', self.api_model_line_edit)
+        form.addRow('API Model Name', self.api_model_picker)
         form.addRow('Max output tokens', self.api_max_tokens_spin_box)
         form.addRow('Remote timeout', self.api_timeout_spin_box)
         form.addRow(self.remote_structured_output_container)
@@ -1153,7 +1153,7 @@ class CaptionSettingsForm:
         form.addRow('Output format', self.output_format_combo_box)
         form.addRow('OAI Compatible Endpoint', self.remote_address_line_edit)
         form.addRow('API Key', self.api_key_line_edit)
-        form.addRow('API Model Name', self.api_model_line_edit)
+        form.addRow('API Model Name', self.api_model_picker)
         form.addRow('Max output tokens', self.api_max_tokens_spin_box)
         form.addRow('Remote timeout', self.api_timeout_spin_box)
         form.addRow(self.remote_structured_output_container)
@@ -1634,7 +1634,7 @@ class CaptionSettingsForm:
         if self.basic_settings_form is not None:
             self.basic_settings_form.setRowVisible(self.remote_address_line_edit, is_remote_model)
             self.basic_settings_form.setRowVisible(self.api_key_line_edit, is_remote_model)
-            self.basic_settings_form.setRowVisible(self.api_model_line_edit, is_remote_model)
+            self.basic_settings_form.setRowVisible(self.api_model_picker, is_remote_model)
             self.basic_settings_form.setRowVisible(self.api_max_tokens_spin_box, is_remote_model)
             self.basic_settings_form.setRowVisible(self.api_timeout_spin_box, is_remote_model)
             self._update_remote_structured_output_visibility()
@@ -1830,7 +1830,7 @@ class CaptionSettingsForm:
             'model_id': self.model_combo_box.currentText(),
             'api_url': self.remote_address_line_edit.currentText(),
             'api_key': self.api_key_line_edit.text(),
-            'api_model': self.api_model_line_edit.text(),
+            'api_model': self.api_model_picker.model_combo.currentText(),
             'api_max_tokens': self.api_max_tokens_spin_box.value(),
             'api_timeout_seconds': self.api_timeout_spin_box.value(),
             'video_fps': self.video_fps_spin_box.value(),
@@ -2921,7 +2921,7 @@ class AutoCaptioner(QDockWidget):
         if remote_address and remote_address.strip():
             field_history.add_value('remote_address', remote_address.strip())
             
-        api_model = self.caption_settings_form.api_model_line_edit.text()
+        api_model = self.caption_settings_form.api_model_picker.model_combo.currentText()
         if api_model and api_model.strip():
             field_history.add_value('api_model', api_model.strip())
 

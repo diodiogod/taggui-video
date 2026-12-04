@@ -42,6 +42,13 @@ GPU use requires compatible hardware and model support, but CPU generation is al
 
 The app also supports loading previously downloaded local models through the models directory setting in `File -> Settings`.
 
+## Remote Model Picker
+
+Select **Remote**, enter the OpenAI-compatible endpoint, and click
+**Refresh** beside **API Model Name**. TagGUI asks the first configured
+server for its available model IDs. Choose one from the list or type an
+ID directly if the server does not list models.
+
 ## Ideogram 4 Structured Captions
 
 Set `Output format` to `Ideogram 4 JSON` to ask a local vision-language

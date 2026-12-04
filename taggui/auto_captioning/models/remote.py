@@ -13,6 +13,7 @@ from PIL import Image as PilImage
 
 from auto_captioning.auto_captioning_model import AutoCaptioningModel
 from auto_captioning.model_availability import MODEL_ARTIFACT_KIND_REMOTE
+from auto_captioning.remote_endpoints import remote_completion_urls
 from models.image_list_model import _video_lock
 from utils.ideogram_caption import ideogram_caption_response_format
 from utils.image import Image
@@ -48,7 +49,7 @@ class RemoteGen(AutoCaptioningModel):
         self._api_key = caption_settings.get('api_key', '').strip()
         self._api_model_name = caption_settings.get('api_model', '').strip() or 'remote'
         super().__init__(captioning_thread_, caption_settings, image_viewer)
-        self.api_urls = self._parse_api_urls(self._raw_api_url)
+        self.api_urls = remote_completion_urls(self._raw_api_url)
         self._endpoint_cycle = cycle(self.api_urls) if self.api_urls else iter([None])
         self.headers = {'Content-Type': 'application/json'}
         if self._api_key:
@@ -57,19 +58,6 @@ class RemoteGen(AutoCaptioningModel):
     # -------------------------------------------------------------------------
     # Configuration helpers
     # -------------------------------------------------------------------------
-
-    def _parse_api_urls(self, remote_addresses: str) -> list[str]:
-        """Parse semicolon-separated URLs into properly formatted chat completion endpoints."""
-        urls = []
-        for addr in remote_addresses.split(';'):
-            addr = addr.strip()
-            if not addr:
-                continue
-            if addr.endswith('/chat/completions'):
-                urls.append(addr)
-            else:
-                urls.append(addr.rstrip('/') + '/v1/chat/completions')
-        return urls
 
     def _get_next_endpoint(self) -> str:
         return next(self._endpoint_cycle)
