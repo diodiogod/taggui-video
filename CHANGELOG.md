@@ -5,6 +5,12 @@ All notable changes to TagGUI Video 1M are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.11] - 2026-12-04
+
+### Fixed
+
+- Fixed see-through viewer margins and flicker when zooming on Linux Wayland. Thanks to [tazztone](https://github.com/diodiogod/taggui-video/pull/11).
+
 ## [1.8.10] - 2026-12-04
 
 ### Added
