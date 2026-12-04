@@ -1,4 +1,6 @@
 import re
+import threading
+import weakref
 import time
 from PySide6.QtCore import (QEvent, QModelIndex, QPersistentModelIndex, QPoint, QPointF,
                             QRect, QRectF, QSize, Qt, Signal, Slot, QTimer)
@@ -8,7 +10,7 @@ from PySide6.QtWidgets import (QGraphicsItem, QGraphicsPixmapItem, QGraphicsRect
                                QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView,
                                QVBoxLayout, QWidget, QStyleOptionGraphicsItem)
 from PIL import Image as pilimage
-from models.image_list_model import fallback_decode_qimage, repair_mismatched_image_extension_path
+from models.image_list_model import prepare_image_extension_repair
 from utils.pillow_plugins import ensure_pillow_plugins_registered
 from utils.settings import (
     settings,
@@ -507,6 +509,10 @@ class ImageViewer(QWidget):
         self._loaded_media_model_owner = None
         self._loaded_video_mtime = None
         self._viewer_model_resetting = False
+        self._extension_repair_cancelled = None
+        self._extension_repair_task = LatestTask(self, name='viewer-extension-check')
+        self._extension_repair_task.completed.connect(self._on_extension_repair_prepared)
+        self._extension_repair_owner = None
         self._image_decode_task = LatestTask(self, name='viewer-decode')
         self._image_decode_task.completed.connect(self._on_image_decoded)
         self._image_decode_owner = None
@@ -2539,6 +2545,9 @@ class ImageViewer(QWidget):
 
     def closeEvent(self, event):
         """Stop all timers before the widget is destroyed to prevent use-after-free crashes."""
+        if self._extension_repair_cancelled is not None:
+            self._extension_repair_cancelled.set()
+        self._extension_repair_task.close()
         self._image_decode_task.close()
         self._compare_prepare_task.close()
         try:
@@ -3894,6 +3903,10 @@ class ImageViewer(QWidget):
             self._show_error_placeholder(f"Read Error: {e}")
 
     def _cancel_image_decode(self):
+        if self._extension_repair_cancelled is not None:
+            self._extension_repair_cancelled.set()
+        self._extension_repair_task.cancel()
+        self._extension_repair_owner = None
         self._compare_prepare_task.cancel()
         self._compare_prepare_owner = None
         self._compare_requested_indices = None
@@ -3910,6 +3923,7 @@ class ImageViewer(QWidget):
         """Release the active media handle before a controlled folder rename."""
         owner = self._image_decode_owner
         self._cancel_image_decode()
+        self._extension_repair_task.drain()
         self._image_decode_task.drain()
         self._compare_prepare_task.drain()
         return owner
@@ -4080,52 +4094,45 @@ class ImageViewer(QWidget):
         source_model = getattr(proxy_model, 'sourceModel', lambda: None)()
         directory_path = getattr(source_model, '_directory_path', None)
 
-        def _attempt() -> None:
-            # This timer belongs to the image/browser that scheduled it.
-            # A later selection must not be replaced in restore settings by
-            # an old repair, or have that repair written into its database.
-            if (getattr(self, 'current_media', None) is not image
-                    or getattr(self, 'proxy_image_list_model', None) is not proxy_model
-                    or getattr(proxy_model, 'sourceModel', lambda: None)() is not source_model
-                    or getattr(source_model, '_directory_path', None) != directory_path):
-                return
-            current_path = getattr(image, 'path', None)
-            if current_path is None or current_path != image_path:
-                return
-            repaired_path = repair_mismatched_image_extension_path(
-                current_path,
-                allow_cached_copy=False,
-            )
-            if repaired_path == current_path:
-                return
-            if source_model is not None:
-                try:
-                    db = getattr(source_model, '_db', None)
-                    if db is not None and directory_path is not None:
-                        db.rename_image_path(str(current_path), str(repaired_path), directory_path=directory_path)
-                except Exception:
-                    pass
-            image.path = repaired_path
-            self._invalidate_current_thumbnail_after_path_repair(image, stale_path=current_path)
-            self._persist_repaired_selection_path(image.path)
+        self._extension_repair_owner = (image, image_path, proxy_model, source_model, directory_path)
+        self._extension_repair_task.submit(prepare_image_extension_repair, image_path)
 
-        QTimer.singleShot(250, _attempt)
-
-        proxy_index = self._normalize_proxy_index(getattr(self, 'proxy_image_index', QModelIndex()))
-        proxy_model = getattr(self, 'proxy_image_list_model', None)
-        if proxy_model is None or not proxy_index.isValid():
+    def _on_extension_repair_prepared(self, token, repair, error):
+        owner = self._extension_repair_owner
+        self._extension_repair_owner = None
+        if repair is None or error is not None or owner is None:
             return
-        try:
-            source_model = proxy_model.sourceModel()
-            source_index = proxy_model.mapToSource(proxy_index)
-            if source_model is not None and source_index.isValid():
-                source_model.dataChanged.emit(
-                    source_index,
-                    source_index,
-                    [Qt.ItemDataRole.DecorationRole],
-                )
-        except Exception:
-            pass
+        image, image_path, proxy_model, source_model, directory_path = owner
+        if (getattr(self, 'current_media', None) is not image
+                or getattr(self, 'proxy_image_list_model', None) is not proxy_model
+                or getattr(proxy_model, 'sourceModel', lambda: None)() is not source_model
+                or getattr(source_model, '_directory_path', None) != directory_path):
+            return
+        current_path = getattr(image, 'path', None)
+        if current_path is None or current_path != image_path:
+            return
+        if source_model is None:
+            return
+        if self._extension_repair_cancelled is not None:
+            self._extension_repair_cancelled.set()
+        self._extension_repair_cancelled = threading.Event()
+        source_index = proxy_model.mapToSource(self._normalize_proxy_index(self.proxy_image_index))
+        source_model.submit_extension_repair(
+            repair, image, QPersistentModelIndex(source_index), self._extension_repair_cancelled,
+            weakref.WeakMethod(self._on_extension_repair_installed),
+        )
+
+    def _on_extension_repair_installed(self, source, image, resident, repaired):
+        if _shiboken_is_valid is not None and not _shiboken_is_valid(self):
+            return
+        if (self.proxy_image_list_model.sourceModel() is source
+                and self.current_media is not None and self.current_media.path == repaired
+                and (self.current_media is image or self.current_media is resident)):
+            self._loaded_media_model_owner = (
+                self.proxy_image_list_model, source, source._directory_path, repaired
+            )
+            if not self.is_spawned_viewer:
+                self._persist_repaired_selection_path(repaired)
 
     def _can_reuse_loaded_video(self, image):
         """Reuse pixels only for the same unchanged media and model owner."""

@@ -81,7 +81,7 @@ def test_deferred_cache_flag_cannot_promote_reindexed_source(tmp_path):
     db.conn.execute('INSERT INTO images(file_name,mtime,is_video) VALUES(?,?,0)',('generated.png',20))
     db.conn.commit()
     callbacks = []
-    model = SimpleNamespace(_shutdown_requested=False,_db=db,
+    model = SimpleNamespace(_shutdown_requested=False,_db=db, _cache_writes_paused=False,
         _save_executor=SimpleNamespace(submit=callbacks.append),
         _pending_db_cache_flags_lock=threading.Lock(),
         _pending_db_cache_flags=[(db,'generated.png',10)])
@@ -91,3 +91,13 @@ def test_deferred_cache_flag_cannot_promote_reindexed_source(tmp_path):
         assert db.conn.execute('SELECT thumbnail_cached FROM images').fetchone()[0] == 0
     finally:
         db.close()
+
+
+def test_queued_thumbnail_save_after_source_rename_is_quiet(tmp_path, capsys):
+    source = tmp_path / 'original.jpeg'
+    source.touch()
+    source.rename(source.with_suffix('.jpg'))
+    model = SimpleNamespace(_shutdown_requested=False, _db=None)
+    ImageListModel._save_thumbnail_worker(model, source, None, 16, None)
+    output = capsys.readouterr()
+    assert not output.out and not output.err

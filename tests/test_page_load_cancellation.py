@@ -121,7 +121,7 @@ def test_cache_flag_flush_cannot_write_into_replacement_folder():
         )
     old_db, new_db = make_db(), make_db()
     model = SimpleNamespace(
-        _shutdown_requested=False, _db=old_db,
+        _shutdown_requested=False, _db=old_db, _cache_writes_paused=False,
         _save_executor=SimpleNamespace(submit=callbacks.append),
         _pending_db_cache_flags_lock=threading.Lock(),
         _pending_db_cache_flags=[(old_db, "same.png", 10)],

@@ -4866,6 +4866,33 @@ class ImageIndexDB:
             except sqlite3.Error as e:
                 print(f'Database image dimension write error: {e}')
 
+    @staticmethod
+    def update_indexed_media_path(cursor, normalized_old, normalized_new, mtime, ctime, file_size, file_type):
+        """Update the media row and invalidate saved ranks in the caller's transaction."""
+        cursor.execute(
+            '''
+            UPDATE images
+            SET file_name = ?,
+                mtime = COALESCE(?, mtime),
+                ctime = COALESCE(?, ctime),
+                file_size = COALESCE(?, file_size),
+                file_type = COALESCE(?, file_type)
+            WHERE file_name = ?
+            ''',
+            (
+                normalized_new,
+                mtime,
+                ctime,
+                file_size,
+                file_type,
+                normalized_old,
+            ),
+        )
+        changed = bool(cursor.rowcount)
+        if changed:
+            cursor.execute('DELETE FROM ordered_image_cache')
+        return changed
+
     def rename_image_path(
         self,
         old_file_name: str,
@@ -4950,28 +4977,9 @@ class ImageIndexDB:
                             (destination_id,),
                         )
 
-                cursor.execute(
-                    '''
-                    UPDATE images
-                    SET file_name = ?,
-                        mtime = COALESCE(?, mtime),
-                        ctime = COALESCE(?, ctime),
-                        file_size = COALESCE(?, file_size),
-                        file_type = COALESCE(?, file_type)
-                    WHERE file_name = ?
-                    ''',
-                    (
-                        normalized_new,
-                        mtime,
-                        ctime,
-                        file_size,
-                        file_type,
-                        normalized_old,
-                    ),
+                changed = self.update_indexed_media_path(
+                    cursor, normalized_old, normalized_new, mtime, ctime, file_size, file_type
                 )
-                changed = bool(cursor.rowcount)
-                if changed:
-                    cursor.execute('DELETE FROM ordered_image_cache')
                 self.conn.commit()
                 if changed:
                     self._order_cache_signature = None

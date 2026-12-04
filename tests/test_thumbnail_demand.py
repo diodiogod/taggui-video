@@ -137,7 +137,7 @@ def test_model_cache_flush_retains_one_bounded_queue_and_saves_small_idle_batche
     from PySide6.QtGui import QImage
     from models.image_list_model import ImageListModel
     callbacks, saved = [], []
-    model = SimpleNamespace(_shutdown_requested=False, _is_scrolling=True,
+    model = SimpleNamespace(_shutdown_requested=False, _is_scrolling=True, _cache_writes_paused=False,
         _save_executor=SimpleNamespace(submit=callbacks.append),
         _pending_cache_saves=ThumbnailSaveQueue(),
         _cache_flush_lock=threading.Lock(), _cache_flush_scheduled=False,
@@ -159,3 +159,51 @@ def test_model_cache_flush_retains_one_bounded_queue_and_saves_small_idle_batche
     assert len(callbacks) == 1  # Fewer than 50 pending images still reach disk.
     callbacks.pop()()
     assert saved[-1].name == 'last.png'
+
+
+def test_click_interrupts_thumbnail_writes_and_idle_resumes_remaining_work(tmp_path):
+    from types import MethodType, SimpleNamespace
+    from PySide6.QtGui import QImage
+    from models.image_list_model import ImageListModel
+
+    jobs, written, commits, timer_starts = [], [], [], []
+    db = SimpleNamespace(_db_lock=threading.Lock())
+    model = SimpleNamespace(
+        _db=db, _shutdown_requested=False, _is_scrolling=False, _cache_writes_paused=False,
+        _save_executor=SimpleNamespace(submit=jobs.append),
+        _db_flush_timer=SimpleNamespace(start=lambda: timer_starts.append(True)),
+        _pending_cache_saves=ThumbnailSaveQueue(), _cache_flush_scheduled=False,
+        _cache_flush_lock=threading.Lock(), _pending_db_cache_flags_lock=threading.Lock(),
+        _pending_db_cache_flags=[(db, str(i), 1) for i in range(51)],
+    )
+    for method in ('defer_thumbnail_cache_writes', '_resume_thumbnail_cache_writes',
+                   '_flush_pending_cache_saves', '_flush_db_cache_flags'):
+        setattr(model, method, MethodType(getattr(ImageListModel, method), model))
+
+    def save(path, *_):
+        written.append(path.name)
+        model._pending_db_cache_flags.append((db, path.name, 1))
+        if len(written) == 1:
+            model.defer_thumbnail_cache_writes()
+
+    def commit():
+        if len(commits) == 50:
+            model.defer_thumbnail_cache_writes()
+
+    db.conn = SimpleNamespace(cursor=lambda: SimpleNamespace(
+        executemany=lambda sql, rows: commits.extend(rows)), commit=commit)
+    model._save_thumbnail_worker = save
+    pixels = QImage(16, 16, QImage.Format_RGB32)
+    for name in ('a.png', 'b.png'):
+        ImageListModel._queue_thumbnail_save(model, tmp_path / name, None, 16, pixels, None)
+
+    model.defer_thumbnail_cache_writes()
+    jobs.pop(0)()
+    assert not written and not jobs
+    for expected_counts in ((1, 0), (2, 50), (2, 53)):
+        model._resume_thumbnail_cache_writes()
+        while jobs:
+            jobs.pop(0)()
+        assert (len(written), len(commits)) == expected_counts
+    assert set(commits) == {(str(i), 1) for i in range(51)} | {('a.png', 1), ('b.png', 1)}
+    assert len(timer_starts) == 3

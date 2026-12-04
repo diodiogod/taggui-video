@@ -1302,6 +1302,8 @@ class ImageListViewInteractionMixin:
         source_model = self.model().sourceModel() if self.model() and hasattr(self.model(), 'sourceModel') else None
 
         if event.button() == Qt.MouseButton.LeftButton:
+            if hasattr(source_model, 'defer_thumbnail_cache_writes'):
+                source_model.defer_thumbnail_cache_writes()
             start_index = self.indexAt(event.pos())
             if start_index.isValid():
                 self._spawn_drag_start_pos = event.pos()

@@ -3,6 +3,8 @@ import re
 import hashlib
 import heapq
 import shutil
+import sqlite3
+from contextlib import ExitStack, closing
 import subprocess
 import sys
 import os
@@ -70,7 +72,7 @@ from utils.pillow_plugins import ensure_pillow_plugins_registered
 from utils.settings import DEFAULT_SETTINGS, settings, parse_image_list_formats
 from utils.text_transform import TextTransformOptions, transform_text
 from utils.thumbnail_cache import get_thumbnail_cache
-from utils.media_file_lock import synchronized_media_file
+from utils.media_file_lock import get_media_file_lock, synchronized_media_file
 from utils.latest_task import LatestTask
 from utils.background_progress import (
     BackgroundOperationCancelled, check_cancelled, run_background_operation,
@@ -301,24 +303,29 @@ def _repaired_variant_sort_key(path: Path) -> tuple[float, int]:
     return (mtime, suffix_num)
 
 
-def _iter_repaired_sibling_candidates(path: Path, suffixes: tuple[str, ...]):
+def _iter_repaired_sibling_candidates(path: Path, suffixes: tuple[str, ...], cancelled=None):
     """Yield sibling files created from one original path by repair/conversion flows."""
     suffixes = tuple(str(sfx).lower() for sfx in suffixes)
     stem = path.stem
-    for candidate in path.parent.iterdir():
-        try:
-            if not candidate.is_file():
+    with os.scandir(path.parent) as entries:
+        for entry in entries:
+            if cancelled is not None and cancelled.is_set():
+                return
+            if not entry.name.startswith(stem):
                 continue
-        except OSError:
-            continue
-        if str(candidate.suffix).lower() not in suffixes:
-            continue
-        candidate_stem = candidate.stem
-        if candidate_stem == stem or candidate_stem.startswith(f"{stem}_"):
-            yield candidate
+            candidate = Path(entry.path)
+            if candidate.suffix.lower() not in suffixes:
+                continue
+            if candidate.stem != stem and not candidate.stem.startswith(f"{stem}_"):
+                continue
+            try:
+                if entry.is_file():
+                    yield candidate
+            except OSError:
+                continue
 
 
-def _find_existing_repaired_sibling(path: Path, suffixes: tuple[str, ...]) -> Path | None:
+def _find_existing_repaired_sibling(path: Path, suffixes: tuple[str, ...], cancelled=None) -> Path | None:
     """Return the newest valid repaired sibling matching one of the requested suffixes."""
     candidates = []
     for suffix in suffixes:
@@ -326,7 +333,7 @@ def _find_existing_repaired_sibling(path: Path, suffixes: tuple[str, ...]) -> Pa
         if cached_candidate.exists():
             candidates.append(cached_candidate)
     candidates.extend(
-        list(_iter_repaired_sibling_candidates(path, suffixes))
+        _iter_repaired_sibling_candidates(path, suffixes, cancelled)
     )
     candidates = sorted(
         candidates,
@@ -334,6 +341,8 @@ def _find_existing_repaired_sibling(path: Path, suffixes: tuple[str, ...]) -> Pa
         reverse=True,
     )
     for candidate in candidates:
+        if cancelled is not None and cancelled.is_set():
+            return None
         detected = _detect_image_suffix_from_header(candidate)
         if detected is None:
             continue
@@ -1111,35 +1120,60 @@ def repair_extensionless_image_path(
         return path
 
 
-def repair_mismatched_image_extension_path(path: Path, *, allow_cached_copy: bool = True) -> Path:
-    """Rename a file whose contents reveal a different image suffix."""
+@dataclass(frozen=True)
+class ImageExtensionRepair:
+    path: Path
+    suffix: str
+    source_stat: os.stat_result
+    existing_repaired: Path | None
+
+
+def prepare_image_extension_repair(path: Path, cancelled=None) -> ImageExtensionRepair | None:
+    """Inspect the source and discover existing repair variants on a worker."""
+    if cancelled is not None and cancelled.is_set():
+        return None
     try:
         stat_result = path.stat()
     except OSError:
-        stat_result = None
-
+        return None
     detected_suffix = _detect_image_suffix_from_header(path)
-    if detected_suffix is None:
-        return path
-    if str(path.suffix).lower() == str(detected_suffix).lower():
-        return path
+    suffix = path.suffix.lower()
+    canonical_suffix = {'.jpeg': '.jpg', '.tiff': '.tif'}.get(suffix, suffix)
+    if detected_suffix is None or canonical_suffix == detected_suffix:
+        return None
+    with _mismatched_repair_lock:
+        blocked_entry = _mismatched_repair_blocked_cache.get(str(path))
+        if (blocked_entry and blocked_entry.get('size') == stat_result.st_size
+                and blocked_entry.get('mtime') == stat_result.st_mtime
+                and blocked_entry.get('suffix') == detected_suffix):
+            return None
 
+    existing_repaired = _find_existing_repaired_sibling(path, (detected_suffix,), cancelled)
+    if cancelled is not None and cancelled.is_set():
+        return None
+    return ImageExtensionRepair(path, detected_suffix, stat_result, existing_repaired)
+
+
+def repair_mismatched_image_extension_path(path: Path, *, allow_cached_copy: bool = True) -> Path:
+    repair = prepare_image_extension_repair(path)
+    if repair is None:
+        return path
+    return apply_image_extension_repair(repair, allow_cached_copy=allow_cached_copy)
+
+
+def apply_image_extension_repair(repair: ImageExtensionRepair, *, allow_cached_copy: bool) -> Path:
+    path, detected_suffix = repair.path, repair.suffix
+    stat_result = repair.source_stat
+    try:
+        current = path.stat()
+    except OSError:
+        return path
+    if ((current.st_ino, current.st_mtime_ns, current.st_size) !=
+            (stat_result.st_ino, stat_result.st_mtime_ns, stat_result.st_size)):
+        return path
     cache_key = str(path)
-    if stat_result is not None:
-        with _mismatched_repair_lock:
-            blocked_entry = _mismatched_repair_blocked_cache.get(cache_key)
-            if blocked_entry is not None:
-                try:
-                    same_size = int(blocked_entry.get('size', -1)) == int(getattr(stat_result, 'st_size'))
-                    same_mtime = float(blocked_entry.get('mtime', -1.0)) == float(getattr(stat_result, 'st_mtime'))
-                    same_suffix = str(blocked_entry.get('suffix', '')) == str(detected_suffix)
-                    if same_size and same_mtime and same_suffix:
-                        return path
-                except (TypeError, ValueError):
-                    pass
-
-    existing_repaired = _find_existing_repaired_sibling(path, (detected_suffix,))
-    if existing_repaired is not None:
+    existing_repaired = repair.existing_repaired
+    if existing_repaired is not None and existing_repaired.is_file():
         print(
             f"[REPAIR] Reusing existing repaired image extension: "
             f"{path.name} -> {existing_repaired.name}"
@@ -1193,6 +1227,46 @@ def repair_mismatched_image_extension_path(path: Path, *, allow_cached_copy: boo
                 f"rename={e}; copy={copy_error}"
             )
             return path
+
+
+def commit_image_extension_repair(repair, directory, db_path, cancelled):
+    """Commit a prepared rename and its index update on one background worker."""
+    original = repair.path
+    repaired = original
+    with get_media_file_lock(original):
+        try:
+            with ExitStack() as resources:
+                conn = None
+                if cancelled.is_set():
+                    return original
+                if db_path is not None and db_path.is_file():
+                    conn = resources.enter_context(closing(sqlite3.connect(
+                        db_path.resolve().as_uri() + '?mode=rw', uri=True, timeout=5
+                    )))
+                    resources.enter_context(conn)
+                    conn.execute('BEGIN IMMEDIATE')
+                if cancelled.is_set():
+                    return original
+                repaired = apply_image_extension_repair(repair, allow_cached_copy=False)
+                if repaired == original:
+                    return original
+                if conn is not None:
+                    stat = repaired.stat()
+                    ImageIndexDB.update_indexed_media_path(
+                        conn.cursor(), str(original.relative_to(directory)),
+                        str(repaired.relative_to(directory)), stat.st_mtime, stat.st_ctime,
+                        stat.st_size, repaired.suffix.lower().lstrip('.')
+                    )
+            return repaired
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            print(f"[REPAIR] Could not commit extension repair for {original}: {exc}")
+            if repaired != original and not original.exists() and repair.existing_repaired is None:
+                try:
+                    repaired.rename(original)
+                except OSError as rollback_error:
+                    print(f"[REPAIR] Could not restore {original}: {rollback_error}")
+                    return repaired
+            return original
 
 
 def _path_is_within_subtree(rel_path: str, subtree_rel: str) -> bool:
@@ -2491,6 +2565,7 @@ class ImageListModel(QAbstractListModel):
     dimensions_updated = Signal()  # Emitted when aspect ratios change (no layout invalidation)
     background_validation_progress = Signal(str, int, int, bool)  # label, current, maximum, done
     background_validation_applied = Signal(dict)  # applied background index refresh metadata
+    extension_repair_committed = Signal(object)
     new_media_refresh_finished = Signal(dict)  # Async additions-only refresh result
     sidecar_reaction_migration_applied = Signal(int)  # imported curator-state count
     sidecar_review_migration_applied = Signal(int)  # imported review-state count
@@ -2729,13 +2804,14 @@ class ImageListModel(QAbstractListModel):
         self._pending_cache_saves_lock = threading.Lock()
         self._cache_flush_lock = threading.Lock()
         self._cache_flush_scheduled = False
+        self._cache_writes_paused = False
         self._pending_db_cache_flags = []  # (owning DB, relative file name, source mtime)
         self._pending_db_cache_flags_lock = threading.Lock()
 
         # Timer for deferred DB flush (only when truly idle)
         self._db_flush_timer = QTimer(self)
         self._db_flush_timer.setSingleShot(True)
-        self._db_flush_timer.timeout.connect(self._flush_db_cache_flags)
+        self._db_flush_timer.timeout.connect(self._resume_thumbnail_cache_writes)
         self._db_flush_timer.setInterval(5000)  # 5 seconds idle before DB flush
         self._shutdown_requested = False
 
@@ -2762,6 +2838,7 @@ class ImageListModel(QAbstractListModel):
 
         # Connect page_loaded signal to handler (for pagination mode)
         self.page_loaded.connect(self._on_page_loaded_signal)
+        self.extension_repair_committed.connect(self._install_extension_repair)
         self.paginated_enrichment_finished.connect(self._on_paginated_enrichment_finished)
         self.stale_index_paths_detected.connect(self._on_stale_index_paths_detected)
         self.background_validation_progress.connect(self._on_background_validation_progress)
@@ -3183,6 +3260,46 @@ class ImageListModel(QAbstractListModel):
                 row_offset += len(self._pages[page_num])
         
         return -1
+
+    def submit_extension_repair(self, repair, image, index, cancelled, notify_viewer):
+        """Keep committed repairs owned by the folder even when the viewer moves on."""
+        directory = self._directory_path
+        db = self._db
+        db_path = ImageIndexDB.db_base_path(directory) if directory is not None else None
+        if db is not None and db._directory_path == directory:
+            db_path = db.db_path if db.enabled and not db.schema_error else None
+
+        def work():
+            repaired = commit_image_extension_repair(repair, directory, db_path, cancelled)
+            if repaired != repair.path:
+                self.extension_repair_committed.emit(
+                    (directory, image, index, repair.path, repaired, notify_viewer)
+                )
+
+        if self._refresh_executor is not None and not self._shutdown_requested:
+            self._refresh_executor.submit(work)
+
+    def _install_extension_repair(self, result):
+        directory, image, index, old_path, repaired, notify_viewer = result
+        if self._directory_path != directory or self._shutdown_requested:
+            return
+        row = index.row() if index.isValid() else -1
+        resident = self.get_image_at_row(row) if row >= 0 else None
+        if resident is None or resident.path != old_path:
+            row = self.get_loaded_row_for_path(old_path)
+            resident = self.get_image_at_row(row) if row >= 0 else None
+        for record in (image, resident):
+            if record is not None and record.path == old_path:
+                record.path = repaired
+                record.file_type = repaired.suffix.lower().lstrip('.')
+                record.thumbnail = None
+                record.thumbnail_qimage = None
+        if resident is not None:
+            changed = self.index(row, 0)
+            self.dataChanged.emit(changed, changed, [Qt.ItemDataRole.DecorationRole])
+        callback = notify_viewer()
+        if callback is not None:
+            callback(self, image, resident, repaired)
 
     def get_loaded_row_for_path(self, path: Path) -> int:
         """Return the loaded row for a path without triggering DB rank lookup or page loads."""
@@ -5748,14 +5865,22 @@ class ImageListModel(QAbstractListModel):
         """
         self._is_scrolling = is_scrolling
 
-        # When scrolling stops, flush all pending cache saves
-        if not is_scrolling:
-            self._flush_pending_cache_saves()
-            # Start deferred DB flush timer (only flushes if still idle after 5 seconds)
-            self._db_flush_timer.start()
-        else:
-            # Cancel DB flush if user starts scrolling again
+        self.defer_thumbnail_cache_writes()
+
+    def defer_thumbnail_cache_writes(self):
+        """Give interactive image reads priority over optional cache writes."""
+        self._cache_writes_paused = True
+        if self._is_scrolling:
             self._db_flush_timer.stop()
+        elif not self._shutdown_requested:
+            self._db_flush_timer.start()
+
+    def _resume_thumbnail_cache_writes(self):
+        if self._shutdown_requested or self._is_scrolling:
+            return
+        self._cache_writes_paused = False
+        self._flush_pending_cache_saves()
+        self._flush_db_cache_flags()
 
     def set_visible_indices(self, visible_indices: set):
         """
@@ -5778,7 +5903,7 @@ class ImageListModel(QAbstractListModel):
         """Drain one image at a time; never move the backlog into executor arguments."""
         if self._shutdown_requested or not self._save_executor or not len(self._pending_cache_saves):
             return
-        if not force and self._is_scrolling:
+        if not force and (self._is_scrolling or self._cache_writes_paused):
             return
         with self._cache_flush_lock:
             if self._cache_flush_scheduled:
@@ -5786,7 +5911,7 @@ class ImageListModel(QAbstractListModel):
             self._cache_flush_scheduled = True
         def background_flush():
             try:
-                while not self._shutdown_requested and (force or not self._is_scrolling):
+                while not self._shutdown_requested and (force or not self._cache_writes_paused):
                     payload = self._pending_cache_saves.pop()
                     if payload is None:
                         break
@@ -5859,7 +5984,10 @@ class ImageListModel(QAbstractListModel):
 
         try:
             # Resolve filesystem metadata here, never in paint/preload data().
-            current_stat = path.stat()
+            try:
+                current_stat = path.stat()
+            except FileNotFoundError:
+                return  # A rename or deletion retired this queued cache hint.
             source_text = qimage.text('taggui_source')
             if source_text:
                 source_path, source_ns, source_size, source_mtime = json.loads(source_text)
@@ -5883,7 +6011,10 @@ class ImageListModel(QAbstractListModel):
                 )
             if not published:
                 return
-            after_stat = path.stat()
+            try:
+                after_stat = path.stat()
+            except FileNotFoundError:
+                return
             if (after_stat.st_mtime_ns, after_stat.st_size) != (current_stat.st_mtime_ns, current_stat.st_size):
                 return  # Publication used the old key; never mark the new source cached.
 
@@ -5912,31 +6043,24 @@ class ImageListModel(QAbstractListModel):
             traceback.print_exc()
 
     def _flush_db_cache_flags(self):
-        """Batch update DB thumbnail_cached flags (async, non-blocking).
-
-        Writes in small chunks (50 rows) with short yields between commits
-        so the _db_lock is never held long enough to block page loads.
-        """
+        """Flush cache hints on the same worker that publishes the thumbnails."""
         if self._shutdown_requested or not self._save_executor:
             return
 
-        with self._pending_db_cache_flags_lock:
-            if not self._pending_db_cache_flags:
-                return
-
-            batch = list(self._pending_db_cache_flags)
-            self._pending_db_cache_flags.clear()
         active_db = self._db
-        batch = list(dict.fromkeys((path,mtime) for db,path,mtime in batch if db is active_db))
-        if active_db is None or not batch:
+        if active_db is None:
             return
 
         # Submit DB flush to background thread (never blocks main thread)
         def db_flush_worker():
             """Worker function that performs DB commit in small chunks."""
             import time
-            if self._db is not active_db:
-                return
+            with self._pending_db_cache_flags_lock:
+                if self._db is not active_db or self._shutdown_requested or self._cache_writes_paused:
+                    return
+                pending = self._pending_db_cache_flags
+                self._pending_db_cache_flags = []
+            batch = list(dict.fromkeys((path, mtime) for db, path, mtime in pending if db is active_db))
             CHUNK = 50
             total = len(batch)
             flushed = 0
@@ -5946,6 +6070,10 @@ class ImageListModel(QAbstractListModel):
                         return
                     chunk = batch[i:i + CHUNK]
                     with active_db._db_lock:
+                        if self._shutdown_requested or self._db is not active_db:
+                            return
+                        if self._cache_writes_paused:
+                            break
                         cursor = active_db.conn.cursor()
                         cursor.executemany(
                             'UPDATE images SET thumbnail_cached = 1 WHERE file_name = ? AND mtime = ?',
@@ -5956,6 +6084,11 @@ class ImageListModel(QAbstractListModel):
                     # Yield between chunks so page loads can acquire the lock
                     if i + CHUNK < total:
                         time.sleep(0.02)  # 20ms
+                if flushed < total:
+                    with self._pending_db_cache_flags_lock:
+                        self._pending_db_cache_flags.extend(
+                            (active_db, path, mtime) for path, mtime in batch[flushed:]
+                        )
                 if flushed:
                     print(f"[DB] Flushed {flushed} thumbnail_cached flags in background")
             except Exception as e:
