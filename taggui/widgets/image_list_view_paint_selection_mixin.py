@@ -267,6 +267,10 @@ class ImageListViewPaintSelectionMixin:
                         )
                         if self._scrollbar_dragging or self._drag_preview_mode:
                             self._restore_strict_drag_domain(sb=sb, source_model=source_model)
+                        elif self._active_page_drag_target() is not None:
+                            # Layout completion owns the landing. Keep the
+                            # scroll position used to compute this paint's tiles.
+                            pass
                         elif _click_freeze:
                             # User recently clicked — update range but keep value.
                             prev_block = sb.blockSignals(True)

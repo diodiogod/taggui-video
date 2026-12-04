@@ -212,3 +212,112 @@ def test_timed_out_masonry_jump_restores_list_and_allows_another_jump(tmp_path, 
         dispose_widget(view)
         dispose_qobject(proxy)
         dispose_qobject(model)
+
+
+def test_strict_scrollbar_releases_on_the_previewed_page(tmp_path, monkeypatch):
+    from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QPoint, QPointF, QRect, Qt
+    from PySide6.QtGui import QIcon, QPixmap, QWheelEvent
+    from models.proxy_image_list_model import ProxyImageListModel
+    from qt_test_helpers import assert_capture_contains_color, dispose_qobject, dispose_widget
+    from utils.settings import settings
+    from widgets.image_list_view import ImageListView
+
+    original_value = settings.value
+    overrides = {'image_list_view_mode': 'icon', 'image_list_thumbnail_size': 96}
+    monkeypatch.setattr(settings, 'value', lambda key, *a, **kw:
+                        overrides[key] if key in overrides else original_value(key, *a, **kw))
+    pixmap = QPixmap(96, 96)
+    pixmap.fill(Qt.green)
+    icon = QIcon(pixmap)
+
+    def load(page, **kwargs):
+        return [Image(tmp_path / f'{page}-{offset}.png', (96, 96), thumbnail=icon)
+                for offset in range(20)], []
+
+    model = make_model(tmp_path, monkeypatch, load)
+    model.PAGE_SIZE = 20
+    model._total_count = 20_000
+    model._pages = {0: load(0)[0]}
+    model._page_load_order = [0]
+    proxy = ProxyImageListModel(model, None, ',')
+    model.proxy_image_list_model = proxy
+    view = ImageListView(None, proxy, ',', 96)
+    model.image_list_selection_model = view.selectionModel()
+    view.resize(440, 360)
+    try:
+        view.show()
+        pump(lambda: view._get_masonry_item_rect(0).isValid() and not view._masonry_calculating)
+        scrollbar = view.verticalScrollBar()
+        view._show_page_indicator()
+        view._fade_out_page_indicator()
+        for page, edge in ((571, None), (4, None), (10, None), (990, None),
+                           (1000, None), (1000, 'bottom'), (1, 'top')):
+            scrollbar.setSliderDown(True)
+            assert view._page_fade_animation.state() == QAbstractAnimation.Stopped
+            domain = scrollbar.maximum()
+            # Send two moves in one event-loop turn to catch a stale preview.
+            previous_page = page - 1 if page > 1 else 2
+            scrollbar.setSliderPosition(round(domain * (previous_page - 0.5) / 1000))
+            assert view._page_indicator_label.text() == f'Page {previous_page} / 1000'
+            position = round(domain * (page - 0.5) / 1000)
+            if edge:
+                position = 0 if edge == 'top' else domain
+            scrollbar.setSliderPosition(position)
+            assert view._page_indicator_label.text() == f'Page {page} / 1000'
+            scrollbar.setMaximum(domain // 2)  # Qt layout temporarily shrinks the domain.
+            assert scrollbar.maximum() == domain
+            assert scrollbar.sliderPosition() == position
+            APP.processEvents()
+            assert scrollbar.isSliderDown()
+            label = view._page_indicator_label
+            origin = label.mapToGlobal(QPoint())
+            label_rect = QRect(view.viewport().mapFromGlobal(origin), label.size())
+            assert label.isVisible() and view.viewport().rect().contains(label_rect)
+            assert label_rect.top() == 20
+            assert label_rect.right() == view.viewport().rect().right() - 20
+            if page == 571:
+                capture = view.grab(QRect(view.mapFromGlobal(origin), label.size())).toImage()
+                assert_capture_contains_color(capture, (255, 255, 255), minimum_fraction=.01)
+            scrollbar.setSliderDown(False)
+            rank = (page - 1) * model.PAGE_SIZE
+            if edge == 'bottom':
+                rank = model._total_count - 1
+            assert view._one_shot_jump_target_global == rank
+            assert view._page_indicator_label.text() == f'Page {page} / 1000'
+            pump(lambda: view._one_shot_jump_target_global is None and not view._masonry_calculating)
+            pump(lambda: proxy.has_current_page_mapping() and not model._loading_pages)
+            # Use the actual mapped path after adjacent pages and geometry
+            # settle rather than trusting the cached selected rank alone.
+            expected = tmp_path / f'{page - 1}-{rank % model.PAGE_SIZE}.png'
+            pump(lambda: view.currentIndex().isValid() and view.currentIndex().data(Qt.UserRole).path == expected)
+            assert view._current_page == page - 1
+            rect = view.visualRect(view.currentIndex())
+            assert rect.intersects(view.viewport().rect())
+            if edge == 'bottom':
+                assert abs(rect.bottom() + 1 - view.viewport().height()) <= 1
+            else:
+                assert abs(rect.top()) <= 1
+            if page == 571:
+                # Layout/dimension callbacks must keep the landing offset.
+                model._pages[page - 1][0].dimensions = (96, 144)
+                model._recent_dimension_update_pages.add(page - 1)
+                model.dimensions_updated.emit()
+                pump(lambda: view.visualRect(view.currentIndex()).height() > rect.height()
+                     and abs(view.visualRect(view.currentIndex()).top()) <= 1
+                     and not view._masonry_calculating)
+                snapped = scrollbar.value()
+                point = QPointF(100, 100)
+                wheel = QWheelEvent(point, point, QPoint(), QPoint(0, -120), Qt.NoButton,
+                                    Qt.NoModifier, Qt.ScrollUpdate, False)
+                QCoreApplication.sendEvent(view.viewport(), wheel)
+                pump(lambda: scrollbar.value() > snapped)
+                assert view._active_page_drag_target() is None
+    finally:
+        model.cancel_pending_loads_except(set())
+        model._page_executor.shutdown(wait=True, cancel_futures=True)
+        model._load_executor.shutdown(wait=True, cancel_futures=True)
+        view._masonry_executor.shutdown(wait=True, cancel_futures=True)
+        model.shutdown_background_workers()
+        dispose_widget(view)
+        dispose_qobject(proxy)
+        dispose_qobject(model)

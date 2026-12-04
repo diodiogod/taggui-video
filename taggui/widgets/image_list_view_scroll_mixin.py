@@ -147,7 +147,8 @@ class ImageListViewScrollMixin:
             self._check_and_load_pages()
 
             # Show page indicator in pagination mode
-            self._show_page_indicator()
+            if not (self._scrollbar_dragging and self._use_local_anchor_masonry(source_model)):
+                self._show_page_indicator()
 
             # Restart idle timer - will start/resume aggressive preload when user stops scrolling
             # Only if not already complete
@@ -226,6 +227,8 @@ class ImageListViewScrollMixin:
         strategy = self._get_masonry_strategy(source_model)
         strict_mode = strategy == "windowed_strict"
         if strict_mode:
+            if self._scrollbar_dragging or self._drag_preview_mode:
+                return  # sliderMoved updates the preview. Page loads start on release.
             # Keep this outside throttle so wheel bursts cannot enter void.
             self._enforce_strict_tail_hard_stop(source_model=source_model, reason="precheck")
 
@@ -242,6 +245,8 @@ class ImageListViewScrollMixin:
         scroll_max = self.verticalScrollBar().maximum()
         # print(f"[LOAD_CHECK] Offset={scroll_offset}, Max={scroll_max}, Page={self._current_page if hasattr(self, '_current_page') else '?'}, Total={source_model._total_count if hasattr(source_model, '_total_count') else '?'}")
         if strict_mode:
+            drag_rank = self._active_page_drag_target()
+            interior_drag_landing = drag_rank is not None and 0 < drag_rank < source_model._total_count - 1
             # Enforce canonical domain to prevent strict owner collapse.
             sb = self.verticalScrollBar()
             canonical = self._strict_canonical_domain_max(source_model)
@@ -292,7 +297,10 @@ class ImageListViewScrollMixin:
                     if hasattr(self, '_get_restore_anchor_scroll_value')
                     else None
                 )
-                if restore_target is not None:
+                drag_scroll = self._page_drag_landing_scroll(source_model)
+                if drag_scroll is not None:
+                    new_pos = drag_scroll
+                elif restore_target is not None:
                     new_pos = int(restore_target)
                 elif bottom_intent:
                     # Don't force canonical max; it can be below/above real tail
@@ -332,7 +340,7 @@ class ImageListViewScrollMixin:
         total_pages = (source_model._total_count + source_model.PAGE_SIZE - 1) // source_model.PAGE_SIZE
         last_page = max(0, total_pages - 1)
         prev_stick = getattr(self, '_stick_to_edge', None)
-        if strict_mode and (not self._scrollbar_dragging) and (not self._drag_preview_mode):
+        if strict_mode and not interior_drag_landing:
             # Use a soft threshold near the tail; strict domain/range can move
             # during relayout and users may hover just below hard max forever.
             near_bottom_tol = max(
@@ -350,7 +358,7 @@ class ImageListViewScrollMixin:
                 self._stick_to_edge = "top"
         # Strict tail clamp: when the real last item is materialized, avoid
         # entering void below it (canonical domain can be larger than content).
-        if strict_mode and (not self._scrollbar_dragging) and (not self._drag_preview_mode):
+        if strict_mode and not interior_drag_landing:
             try:
                 total_items_i = int(getattr(source_model, '_total_count', 0) or 0)
                 if total_items_i > 0 and self._masonry_items:
@@ -470,14 +478,9 @@ class ImageListViewScrollMixin:
         if current_page is not None:
             pass  # skip all other derivation
         elif dragging_mode:
-            if strict_mode:
-                # Strict mode: map using canonical domain.
-                slider_pos = int(self.verticalScrollBar().sliderPosition())
-                self._drag_target_page = self._strict_page_from_position(slider_pos, source_model)
-            else:
-                self._drag_target_page = self._page_from_scroll_fraction(
-                    source_model._total_count, source_model.PAGE_SIZE, scroll_offset, scroll_max, use_slider=True
-                )
+            self._drag_target_page = self._page_from_scroll_fraction(
+                source_model._total_count, source_model.PAGE_SIZE, scroll_offset, scroll_max, use_slider=True
+            )
             current_page = self._drag_target_page
         if stick_top:
             # User moved away from top: release lock instead of snapping back.
@@ -679,11 +682,6 @@ class ImageListViewScrollMixin:
                 throttle_key="strict_owner_page",
                 every_s=0.5,
             )
-
-        # Strict-mode drag must not trigger page-load churn. During drag we only
-        # track ownership; actual range loading is done once on release.
-        if strict_mode and dragging_mode:
-            return
 
         # A loaded page may have no geometry in the current window. Crossing
         # a page boundary must advance layout even without a page-loaded signal.

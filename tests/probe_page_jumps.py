@@ -16,16 +16,14 @@ from collections import Counter
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from pathlib import Path
 
-from qt_test_helpers import APP
-from PySide6.QtCore import QCoreApplication, QEvent, QTimer, QPoint, QPointF, Qt
+from qt_test_helpers import APP, dispose_qobject, dispose_widget
+from PySide6.QtCore import QCoreApplication, QTimer, QPoint, QPointF, Qt
 from PySide6.QtGui import QPixmap, QColor, QIcon, QWheelEvent
-from PySide6.QtWidgets import QStyleFactory
 from models.image_list_model import ImageListModel
 from models.proxy_image_list_model import ProxyImageListModel
 from utils.image import Image
 from utils.settings import settings
 from widgets.image_list_view import ImageListView
-from widgets import image_list_view
 
 
 def test_repeated_drag_probe(tmp_path, monkeypatch):
@@ -137,11 +135,6 @@ def test_repeated_drag_probe(tmp_path, monkeypatch):
                 sidecar_versions[str(result.get('version')) if isinstance(result, dict) else 'none'] += 1
             return result
         monkeypatch.setattr(model, '_read_cached_sidecar_meta', read_sidecar)
-    # QProxyStyle owns its base. The standalone fixture shares a QApplication
-    # with pytest, so give this view an equivalent private base for teardown.
-    track_style = image_list_view.ImageListScrollBarTrackStyle
-    monkeypatch.setattr(image_list_view, 'ImageListScrollBarTrackStyle',
-        lambda base: track_style(QStyleFactory.create(base.objectName())))
     view = ImageListView(None, proxy, ',', 120)
     view.use_masonry = True
     model.image_list_selection_model = view.selectionModel()
@@ -221,17 +214,17 @@ def test_repeated_drag_probe(tmp_path, monkeypatch):
             print('SIDECAR_VERSIONS', sidecar_versions, 'GC_PAUSES_MS', sorted(gc_times, reverse=True)[:10])
     finally:
         heartbeat.stop()
-        view.close()
         model._db = None
         page_executor = model._page_executor
+        load_executor = model._load_executor
         model.shutdown_background_workers()
         page_executor.shutdown(wait=True, cancel_futures=True)
+        load_executor.shutdown(wait=True, cancel_futures=True)
         view._masonry_executor.shutdown(wait=True, cancel_futures=True)
         if copied_db is not None:
             copied_db.close()
         APP.processEvents()
         gc.callbacks.remove(gc_timing)
-        view.deleteLater()
-        proxy.deleteLater()
-        model.deleteLater()
-        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        dispose_widget(view)
+        dispose_qobject(proxy)
+        dispose_qobject(model)

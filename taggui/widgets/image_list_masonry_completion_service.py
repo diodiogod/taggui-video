@@ -340,8 +340,17 @@ class MasonryCompletionService:
                         time.time()
                         < float(getattr(v, '_user_click_selection_frozen_until', 0.0) or 0.0)
                     )
+                    drag_scroll = v._page_drag_landing_scroll(source_model)
                     if v._scrollbar_dragging or v._drag_preview_mode:
                         v._restore_strict_drag_domain(sb=sb, source_model=source_model)
+                    elif drag_scroll is not None:
+                        prev_block = sb.blockSignals(True)
+                        try:
+                            sb.setRange(0, stable_max)
+                            sb.setValue(min(drag_scroll, stable_max))
+                            v._last_stable_scroll_value = sb.value()
+                        finally:
+                            sb.blockSignals(prev_block)
                     elif _click_scroll_freeze:
                         # Keep the visible tile fixed, not its old document
                         # coordinate: newly loaded upper pages can translate
@@ -559,6 +568,8 @@ class MasonryCompletionService:
                         """
                         try:
                             now = time.time()
+                            if strict_mode and v._page_drag_landing_scroll(source_model) is not None:
+                                return  # The page landing was already aligned to its current geometry.
 
                             # User recently clicked — viewport must NOT move.
                             if now < float(getattr(v, '_user_click_selection_frozen_until', 0.0) or 0.0):

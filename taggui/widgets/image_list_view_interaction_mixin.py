@@ -468,7 +468,10 @@ class ImageListViewInteractionMixin:
             viewport_h = max(1, int(self.viewport().height()))
             item_top = int(target_item.get("y", 0))
             item_center_y = item_top + int(target_item.get("height", 0)) // 2
-            if reason in {"page_input", "page_drag"}:
+            drag_scroll = self._page_drag_landing_scroll(source_model) if reason == "page_drag" else None
+            if drag_scroll is not None:
+                target_scroll = min(drag_scroll, int(sb.maximum()))
+            elif reason == "page_input":
                 page_start = target_page * page_size
                 page_end = page_start + page_size
                 page_top = item_top
@@ -670,6 +673,10 @@ class ImageListViewInteractionMixin:
         hold_s = 90.0 if deep_unloaded_jump else 20.0
         self._selected_global_lock_until = _t.time() + hold_s
         self._current_page = int(target_page)
+        if reason == "page_drag":
+            self._stick_to_edge = (
+                "top" if target_global == 0 else "bottom" if target_global == total_items - 1 else None
+            )
         self._strict_jump_target_global = int(target_global)
         # A jump has no wheel direction. Do not inherit the old viewport's
         # downward preload bias when warming both sides of the new boundary.

@@ -2143,8 +2143,12 @@ class ImageListViewGeometryMixin:
                 try:
                     super().updateGeometries()
                     keep_max = self._strict_canonical_domain_max(source_model)
+                    drag_scroll = self._page_drag_landing_scroll(source_model)
                     if self._scrollbar_dragging or self._drag_preview_mode:
                         self._restore_strict_drag_domain(source_model=source_model)
+                    elif drag_scroll is not None:
+                        self.verticalScrollBar().setRange(0, keep_max)
+                        self.verticalScrollBar().setValue(min(drag_scroll, keep_max))
                     elif _click_scroll_freeze:
                         # User recently clicked — update range but keep value.
                         self.verticalScrollBar().setRange(0, keep_max)

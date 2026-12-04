@@ -313,7 +313,10 @@ class ImageListViewPreloadMixin:
             sb.setValue(max(0, min(target_pos, baseline_max)))
         finally:
             sb.blockSignals(prev_block)
-        self._drag_target_page = None
+        self._drag_target_page = (
+            self._strict_page_from_position(target_pos, source_model, domain_max=baseline_max)
+            if strict_mode else None
+        )
         self._release_page_lock_page = None
         self._release_page_lock_until = 0.0
         self._drag_release_anchor_active = False
@@ -340,6 +343,8 @@ class ImageListViewPreloadMixin:
             icon_w = max(16, self.iconSize().width())
             self.setGridSize(QSize(icon_w + 6, icon_w + 6))
             self.viewport().update()
+        if strict_mode:
+            self._show_page_indicator()
 
         # print("[SCROLL] Scrollbar drag started - pausing ALL thumbnail loading")
 
@@ -372,23 +377,18 @@ class ImageListViewPreloadMixin:
         strategy = self._get_masonry_strategy(source_model) if source_model else "full_compat"
         release_fraction = 0.0
         max_v = sb.maximum()
+        baseline_max = max(1, self._drag_scroll_max_baseline)
         if strategy == "windowed_strict":
-            baseline_max = self._get_strict_scroll_domain_max(
-                source_model,
-                include_drag_baseline=True,
-            )
             # Keep virtual domain frozen through immediate post-release relayout bursts.
             self._strict_drag_frozen_until = time.time() + 2.0
             self._strict_drag_frozen_max = max(
                 int(getattr(self, '_strict_drag_frozen_max', 0) or 0),
                 int(baseline_max),
             )
-        else:
-            baseline_max = max(1, int(getattr(self, "_drag_scroll_max_baseline", 0) or 0))
         slider_pos = int(sb.sliderPosition())
         if strategy == "windowed_strict":
-            release_fraction = max(0.0, min(1.0, slider_pos / max(1, baseline_max)))
-            self._strict_drag_live_fraction = release_fraction
+            release_fraction = self._strict_drag_live_fraction
+            slider_pos = round(release_fraction * baseline_max)
         else:
             release_fraction = max(0.0, min(1.0, slider_pos / baseline_max))
         if source_model and hasattr(source_model, '_paginated_mode') and source_model._paginated_mode:
@@ -396,9 +396,12 @@ class ImageListViewPreloadMixin:
             if total_items > 0:
                 total_pages = max(1, (total_items + source_model.PAGE_SIZE - 1) // source_model.PAGE_SIZE)
                 precise_small_drag = strategy == "windowed_strict" and total_pages <= 2
-                raw_release_fraction = max(0.0, min(1.0, slider_pos / max(1, baseline_max)))
                 if strategy == "windowed_strict":
-                    slider_target_page = self._strict_page_from_position(slider_pos, source_model)
+                    slider_target_page = self._drag_target_page
+                    if slider_target_page is None:
+                        slider_target_page = self._strict_page_from_position(
+                            slider_pos, source_model, domain_max=baseline_max,
+                        )
                 else:
                     slider_target_page = self._drag_target_page
                     if slider_target_page is None:
@@ -406,10 +409,7 @@ class ImageListViewPreloadMixin:
                     else:
                         slider_target_page = max(0, min(total_pages - 1, int(slider_target_page)))
                 if strategy == "windowed_strict":
-                    if precise_small_drag:
-                        # Preserve exact drag position for tiny datasets.
-                        release_fraction = raw_release_fraction
-                    else:
+                    if not precise_small_drag:
                         # Item-based fraction for consistency with masonry coordinates.
                         release_fraction = max(0.0, min(1.0, (slider_target_page * source_model.PAGE_SIZE) / max(1, total_items)))
                 elif total_pages > 1:
@@ -417,14 +417,9 @@ class ImageListViewPreloadMixin:
                 self._drag_target_page = slider_target_page
                 at_bottom_strict = max_v > 0 and sb.value() >= max_v - 2
                 at_top_strict = sb.value() <= 2
-                # Intent thresholds for drag preview: if user releases very low/high, snap to edge.
-                # Keep this strict: broad thresholds caused accidental snaps near the lower region.
                 if strategy == "windowed_strict":
-                    # In strict mode, detect intent from raw slider position vs domain
-                    # (not item-based fraction, which doesn't reach 1.0 for the last page).
-                    raw_frac = max(0.0, min(1.0, slider_pos / max(1, baseline_max)))
-                    bottom_intent = raw_frac >= 0.98
-                    top_intent = raw_frac <= 0.02
+                    bottom_intent = slider_pos >= baseline_max
+                    top_intent = slider_pos <= 0
                 else:
                     bottom_intent = at_bottom_strict or (self._drag_preview_mode and release_fraction >= 0.99)
                     top_intent = at_top_strict or (self._drag_preview_mode and release_fraction <= 0.02)
@@ -438,7 +433,7 @@ class ImageListViewPreloadMixin:
                 elif precise_small_drag:
                     self._drag_release_anchor_idx = max(
                         0,
-                        min(total_items - 1, int(round(raw_release_fraction * (total_items - 1)))),
+                        min(total_items - 1, slider_pos * total_items // baseline_max),
                     )
                     self._stick_to_edge = None
                 elif self._drag_target_page is not None and hasattr(source_model, 'PAGE_SIZE') and source_model.PAGE_SIZE > 0:
@@ -448,16 +443,6 @@ class ImageListViewPreloadMixin:
                 else:
                     self._drag_release_anchor_idx = max(0, min(total_items - 1, int(release_fraction * (total_items - 1))))
                     self._stick_to_edge = None
-                if strategy == "windowed_strict":
-                    # Preserve explicit edge intent in strict mode so zoom/domain
-                    # recalculations keep ownership at real dataset edges.
-                    # Only clear when release wasn't an edge-intent gesture.
-                    if bottom_intent:
-                        self._stick_to_edge = "bottom"
-                    elif top_intent:
-                        self._stick_to_edge = "top"
-                    else:
-                        self._stick_to_edge = None
                 self._drag_release_anchor_active = True
                 # Strict mode needs a longer lock to survive post-release relayout/page-load bursts.
                 self._drag_release_anchor_until = time.time() + (8.0 if self._use_local_anchor_masonry(source_model) else 8.0)
@@ -604,6 +589,7 @@ class ImageListViewPreloadMixin:
             self._last_masonry_window_signature = None
             self._last_masonry_signal = "drag_release"
             if self.go_to_global_index(int(strict_release_target_global)):
+                self._show_page_indicator()
                 self.viewport().update()
                 self._idle_preload_timer.stop()
                 self._idle_preload_timer.start(100)

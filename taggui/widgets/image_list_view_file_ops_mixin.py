@@ -718,6 +718,8 @@ class ImageListViewFileOpsMixin:
 
         current_page = getattr(self, '_current_page', 0)
         strategy = self._get_masonry_strategy(source_model)
+        strict_drag = self.use_masonry and strategy == "windowed_strict" and self._scrollbar_dragging
+        drag_rank = self._active_page_drag_target() if self.use_masonry and strategy == "windowed_strict" else None
         if getattr(self, '_stick_to_edge', None) == "top":
             current_page = 0
         elif getattr(self, '_stick_to_edge', None) == "bottom":
@@ -738,7 +740,11 @@ class ImageListViewFileOpsMixin:
             # Strict mode: derive page from actual visible masonry items so
             # the indicator matches what the user sees (not the formula-based
             # estimate which drifts when real item heights != masonry_avg_h).
-            if not _anchor_resolved:
+            if strict_drag:
+                current_page = self._drag_target_page
+            elif drag_rank is not None:
+                current_page = drag_rank // source_model.PAGE_SIZE
+            elif not _anchor_resolved:
                 scroll_offset = self.verticalScrollBar().value()
                 viewport_rect = self.viewport().rect().translated(0, scroll_offset)
                 vis_items = self._get_masonry_visible_items(viewport_rect)
@@ -783,7 +789,7 @@ class ImageListViewFileOpsMixin:
 
         # During scrollbar drag, represent current target page from slider position.
         # Selection often remains on an old item and is misleading in this mode.
-        if self._scrollbar_dragging or self._drag_preview_mode:
+        if not strict_drag and (self._scrollbar_dragging or self._drag_preview_mode):
             if self._drag_target_page is not None:
                 current_page = max(0, min(total_pages - 1, int(self._drag_target_page)))
             else:
@@ -801,7 +807,10 @@ class ImageListViewFileOpsMixin:
         if not self._page_indicator_label:
             from PySide6.QtWidgets import QLabel
             from PySide6.QtCore import Qt
-            self._page_indicator_label = QLabel(self.viewport())
+            # Qt scrolls the viewport's children with its contents. Parent
+            # the indicator to the view so it stays fixed over the viewport.
+            self._page_indicator_label = QLabel(self)
+            self._page_indicator_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             self._page_indicator_label.setStyleSheet("""
                 QLabel {
                     background-color: rgba(0, 0, 0, 180);
@@ -815,20 +824,25 @@ class ImageListViewFileOpsMixin:
             self._page_indicator_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         # Update text and position
+        current_page = max(0, min(total_pages - 1, int(current_page or 0)))
         self._page_indicator_label.setText(f"Page {current_page + 1} / {total_pages}")
         self._page_indicator_label.adjustSize()
 
         # Position at top-right corner
-        viewport_rect = self.viewport().rect()
-        label_x = viewport_rect.width() - self._page_indicator_label.width() - 20
-        label_y = 20
-        self._page_indicator_label.move(label_x, label_y)
+        viewport = self.viewport()
+        label_x = viewport.width() - self._page_indicator_label.width() - 20
+        self._page_indicator_label.move(viewport.mapTo(self, QPoint(label_x, 20)))
 
         # Show and reset fade timer
+        fade = getattr(self, '_page_fade_animation', None)
+        if fade is not None:
+            fade.stop()
         self._page_indicator_label.setWindowOpacity(1.0)
         self._page_indicator_label.show()
+        self._page_indicator_label.raise_()
         self._page_indicator_timer.stop()
-        self._page_indicator_timer.start(1500)  # Fade after 1.5s
+        if not strict_drag:
+            self._page_indicator_timer.start(1500)  # Fade after 1.5s
 
 
     def _fade_out_page_indicator(self):

@@ -1083,8 +1083,30 @@ class ImageListViewStrategyMixin:
         return self._get_strict_domain_service().strict_canonical_domain_max(source_model)
 
 
-    def _strict_page_from_position(self, scroll_value: int, source_model=None) -> int:
-        return self._get_strict_domain_service().strict_page_from_position(scroll_value, source_model)
+    def _strict_page_from_position(self, scroll_value: int, source_model=None, *, domain_max=None) -> int:
+        return self._get_strict_domain_service().strict_page_from_position(
+            scroll_value, source_model, domain_max=domain_max,
+        )
+
+    def _active_page_drag_target(self):
+        if self._scrollbar_dragging or self._mouse_scrolling:
+            return None
+        if self._one_shot_jump_reason == "page_drag":
+            return self._one_shot_jump_target_global
+        if self._post_jump_stabilize_reason == "page_drag" and time.time() < self._post_jump_stabilize_until:
+            return self._post_jump_stabilize_target_global
+        return None
+
+    def _page_drag_landing_scroll(self, source_model):
+        rank = self._active_page_drag_target()
+        if rank is None:
+            return None
+        item = self._get_masonry_item_for_global_index(rank)
+        if item is None:
+            return None
+        if rank == source_model._total_count - 1:
+            return max(0, item["y"] + item["height"] - self.viewport().height())
+        return int(item["y"])
     # ────────────────────────────────────────────────────────────────────
 
     def _strict_tail_scroll_target(self, source_model=None, *, domain_max=None):
@@ -1599,12 +1621,9 @@ class ImageListViewStrategyMixin:
             hasattr(self, '_virtual_list_is_active') and self._virtual_list_is_active(source_model)
         )
         if self._scrollbar_dragging and self._use_local_anchor_masonry(source_model):
-            baseline = self._strict_canonical_domain_max(source_model)
-            slider_pos = max(0, min(int(sb.sliderPosition()), baseline))
-            self._strict_drag_live_fraction = max(0.0, min(1.0, slider_pos / baseline))
-            self._restore_strict_drag_domain(sb=sb, source_model=source_model)
-            max_v = sb.maximum()
-            value = sb.value()
+            # Range changes and programmatic values are not drag input.
+            # sliderMoved alone publishes the destination during the gesture.
+            return
 
         user_driven = self._scrollbar_dragging or self._mouse_scrolling
         pending_explicit_jump_hold = False
@@ -1712,23 +1731,8 @@ class ImageListViewStrategyMixin:
         if self._strict_range_guard:
             return False
 
-        baseline = self._strict_canonical_domain_max(source_model)
-        self._drag_scroll_max_baseline = baseline
-
-        frac = float(getattr(self, "_strict_drag_live_fraction", 0.0) or 0.0)
-        if not (0.0 <= frac <= 1.0):
-            frac = 0.0
-        # Prefer live slider ratio when available to avoid replaying stale fractions
-        # from a previous drag gesture after async range churn.
-        try:
-            live_frac = max(0.0, min(1.0, int(sb.sliderPosition()) / baseline))
-            if abs(live_frac - frac) > 0.12:
-                frac = live_frac
-                self._strict_drag_live_fraction = live_frac
-        except Exception:
-            pass
-        target_pos = int(round(frac * baseline))
-        target_pos = max(0, min(target_pos, baseline))
+        baseline = max(1, self._drag_scroll_max_baseline)
+        target_pos = round(self._strict_drag_live_fraction * baseline)
 
         self._strict_range_guard = True
         prev_block = sb.blockSignals(True)
@@ -1746,13 +1750,17 @@ class ImageListViewStrategyMixin:
 
 
     def _on_scrollbar_slider_moved(self, position):
-        """Track drag fraction in strict mode before Qt can clamp range."""
+        """Publish one destination for the page indicator and drag release."""
         source_model = self.model().sourceModel() if self.model() and hasattr(self.model(), 'sourceModel') else self.model()
         if not (self.use_masonry and self._scrollbar_dragging and self._use_local_anchor_masonry(source_model)):
             return
-        baseline = self._strict_canonical_domain_max(source_model)
+        baseline = max(1, self._drag_scroll_max_baseline)
         pos = max(0, min(int(position), baseline))
-        self._strict_drag_live_fraction = max(0.0, min(1.0, pos / baseline))
+        self._strict_drag_live_fraction = pos / baseline
+        page = self._strict_page_from_position(pos, source_model, domain_max=baseline)
+        if page != self._drag_target_page:
+            self._drag_target_page = page
+            self._show_page_indicator()
 
 
     def _on_scrollbar_range_changed(self, _min_v, max_v):
@@ -1761,7 +1769,7 @@ class ImageListViewStrategyMixin:
         if not (self.use_masonry and self._scrollbar_dragging and self._use_local_anchor_masonry(source_model)):
             return
         baseline = max(1, int(getattr(self, "_drag_scroll_max_baseline", 0) or 0))
-        if baseline > 1 and int(max_v) < baseline:
+        if baseline > 1 and int(max_v) != baseline:
             self._restore_strict_drag_domain(source_model=source_model)
 
 

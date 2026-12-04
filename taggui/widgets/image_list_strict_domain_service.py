@@ -205,7 +205,7 @@ class StrictScrollDomainService:
         except Exception:
             return max(10000, int(self._view.verticalScrollBar().maximum()))
 
-    def strict_page_from_position(self, scroll_value: int, source_model=None) -> int:
+    def strict_page_from_position(self, scroll_value: int, source_model=None, *, domain_max=None) -> int:
         """Derive page index from scroll position."""
         source_model = self._resolve_source_model(source_model)
         total_items = int(getattr(source_model, "_total_count", 0) or 0)
@@ -213,10 +213,9 @@ class StrictScrollDomainService:
         if total_items <= 0 or page_size <= 0:
             return 0
         last_page = max(0, (total_items - 1) // page_size)
-        # Use actual scrollbar maximum; value is relative to it.
-        sb_max = self._view.verticalScrollBar().maximum()
-        domain = max(1, sb_max if sb_max > 0 else self.strict_canonical_domain_max(source_model))
-        frac = max(0.0, min(1.0, int(scroll_value) / domain))
-        item_idx = int(frac * total_items)
+        if domain_max is None:
+            domain_max = self._view.verticalScrollBar().maximum() or self.strict_canonical_domain_max(source_model)
+        domain = max(1, int(domain_max))
+        item_idx = max(0, min(domain, int(scroll_value))) * total_items // domain
         page = item_idx // page_size
         return max(0, min(last_page, page))
