@@ -87,27 +87,6 @@ else
     fi
 fi
 
-# Check Python (PyTorch 2.7.1 supports Python 3.10-3.13, not 3.14+)
-is_supported_python() {
-    "$1" -c "import sys; raise SystemExit(0 if (3, 10) <= sys.version_info[:2] <= (3, 13) else 1)" >/dev/null 2>&1
-}
-
-PYTHON_BIN=""
-for candidate in python3 python3.12 python3.11 python3.10 python3.13; do
-    if command -v "$candidate" &> /dev/null && is_supported_python "$candidate"; then
-        PYTHON_BIN="$candidate"
-        break
-    fi
-done
-
-if [ -z "$PYTHON_BIN" ]; then
-    echo "ERROR: Supported Python (3.10-3.13) not found. PyTorch $TORCH_VERSION does not support Python 3.14+."
-    exit 1
-fi
-
-PYVER=$("$PYTHON_BIN" --version 2>&1 | awk '{print $2}')
-echo "Found Python $PYVER ($PYTHON_BIN)"
-
 # Check if requirements.txt exists
 if [ ! -f requirements.txt ]; then
     echo "ERROR: requirements.txt not found in current directory"
@@ -115,24 +94,42 @@ if [ ! -f requirements.txt ]; then
     exit 1
 fi
 
-# Check for venv in current directory, then parent directory
+# PyTorch 2.7.1 supports Python 3.10-3.13, not 3.14+
+is_supported_python() {
+    "$1" -c "import sys; raise SystemExit(0 if (3, 10) <= sys.version_info[:2] <= (3, 13) else 1)" >/dev/null 2>&1
+}
+
+# Check for existing venv in current directory, then parent directory, before searching system Python
 VENV_PATH="venv"
 VENV_EXISTS=0
 
-if [ ! -f "$VENV_PATH/bin/activate" ]; then
-    if [ -f "../venv/bin/activate" ]; then
-        VENV_PATH="../venv"
-        VENV_EXISTS=1
-        echo "Found virtual environment in parent directory"
-    else
-        echo "Creating virtual environment..."
-        "$PYTHON_BIN" -m venv "$VENV_PATH" >> "$LOGFILE" 2>&1 || {
-            echo "ERROR: Failed to create venv"
-            exit 1
-        }
-    fi
-else
+if [ -f "$VENV_PATH/bin/activate" ]; then
     VENV_EXISTS=1
+elif [ -f "../venv/bin/activate" ]; then
+    VENV_PATH="../venv"
+    VENV_EXISTS=1
+    echo "Found virtual environment in parent directory"
+else
+    PYTHON_BIN=""
+    for candidate in python3 python3.12 python3.11 python3.10 python3.13; do
+        if command -v "$candidate" &> /dev/null && is_supported_python "$candidate"; then
+            PYTHON_BIN="$candidate"
+            break
+        fi
+    done
+
+    if [ -z "$PYTHON_BIN" ]; then
+        echo "ERROR: Supported Python (3.10-3.13) not found. PyTorch $TORCH_VERSION does not support Python 3.14+."
+        exit 1
+    fi
+
+    PYVER=$("$PYTHON_BIN" --version 2>&1 | awk '{print $2}')
+    echo "Found Python $PYVER ($PYTHON_BIN)"
+    echo "Creating virtual environment..."
+    "$PYTHON_BIN" -m venv "$VENV_PATH" >> "$LOGFILE" 2>&1 || {
+        echo "ERROR: Failed to create venv"
+        exit 1
+    }
 fi
 
 # Activate venv
@@ -142,12 +139,13 @@ source "$VENV_PATH/bin/activate" || {
     exit 1
 }
 
+VENV_PYVER=$(python --version 2>&1 | awk '{print $2}')
 if ! is_supported_python python; then
-    VENV_PYVER=$(python --version 2>&1 | awk '{print $2}')
     echo "ERROR: Existing virtual environment '$VENV_PATH' uses unsupported Python $VENV_PYVER (requires 3.10-3.13)."
-    echo "Remove '$VENV_PATH' and re-run ./start_linux.sh to recreate it with $PYTHON_BIN ($PYVER)."
+    echo "Remove '$VENV_PATH' and re-run ./start_linux.sh to recreate it with a supported Python (3.10-3.13)."
     exit 1
 fi
+echo "Using Python $VENV_PYVER ($VENV_PATH)"
 
 # Only install when the venv is new, requirements changed, or user refreshes Torch
 SHOULD_INSTALL=0
