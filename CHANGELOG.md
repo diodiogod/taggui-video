@@ -18,6 +18,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Qwen exports now use a 16-pixel grid so the preset’s preferred sizes can be preserved. Saved Qwen presets using the old grid update on restart.
 - Tag filters in paginated galleries refresh their results after tags are imported from sidecar files in the background.
 - Remote captioning accepts base URLs ending in **/v1**, such as an LM Studio or Ollama endpoint.
+- The Linux launcher reuses a compatible virtual environment even when the system default is Python 3.14. New setups look for an installed Python 3.10–3.13. Thanks to [tazztone](https://github.com/diodiogod/taggui-video/pull/10).
 
 ## [1.8.9] - 2026-12-04
 
