@@ -1,11 +1,10 @@
-"""Regression tests for Wayland viewport selection, opaque background, and Linux QSurfaceFormat."""
+"""Regression tests for Wayland-scoped raster viewport and opaque palette background."""
 
-import sys
 from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPalette, QSurfaceFormat
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QApplication, QGraphicsScene, QWidget
 
@@ -102,21 +101,21 @@ def test_opaque_palette_background_brush_and_custom_override(monkeypatch):
         APP.processEvents()
 
 
-def test_configure_qt_graphics_stack_sets_opaque_surface_format_on_linux(monkeypatch):
-    import run_gui
+@pytest.mark.parametrize('platform_name', ['xcb', 'windows'])
+def test_non_wayland_leaves_background_brush_unset(monkeypatch, platform_name):
+    monkeypatch.setattr(QApplication, 'platformName', staticmethod(lambda: platform_name))
 
-    previous_format = QSurfaceFormat.defaultFormat()
+    scene = QGraphicsScene()
+    view = ImageGraphicsView(scene, _make_stub_viewer())
     try:
-        alpha_format = QSurfaceFormat(previous_format)
-        alpha_format.setAlphaBufferSize(8)
-        alpha_format.setSwapInterval(0)
-        QSurfaceFormat.setDefaultFormat(alpha_format)
+        assert view.backgroundBrush().style() == Qt.BrushStyle.NoBrush
 
-        monkeypatch.setattr(sys, 'platform', 'linux')
-        run_gui._configure_qt_graphics_stack()
-
-        configured = QSurfaceFormat.defaultFormat()
-        assert configured.alphaBufferSize() == 0
-        assert configured.swapInterval() == 1
+        updated_palette = QPalette(view.palette())
+        updated_palette.setColor(view.viewport().backgroundRole(), QColor(34, 45, 56, 255))
+        view.setPalette(updated_palette)
+        APP.processEvents()
+        assert view.backgroundBrush().style() == Qt.BrushStyle.NoBrush
     finally:
-        QSurfaceFormat.setDefaultFormat(previous_format)
+        dispose_widget(view)
+        dispose_qobject(scene)
+        APP.processEvents()

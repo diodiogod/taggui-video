@@ -266,87 +266,88 @@ def suppress_warnings():
 
 def _configure_qt_graphics_stack():
     """Apply low-risk Qt graphics hints before QApplication is created."""
-    if sys.platform.startswith('win'):
-        explicit_backend = str(os.getenv('QT_OPENGL', '') or '').strip()
-        skip_probe = os.getenv('TAGGUI_SKIP_OPENGL_PROBE', '0') == '1'
-        if not explicit_backend and not skip_probe:
-            try:
-                timeout_seconds = max(
-                    1.0,
-                    float(os.getenv('TAGGUI_OPENGL_PROBE_TIMEOUT_SECONDS', '6') or 6),
-                )
-            except (TypeError, ValueError):
-                timeout_seconds = 6.0
+    if not sys.platform.startswith('win'):
+        return
 
-            probe_started = time.perf_counter()
-            probe_command = [
-                sys.executable,
-                str(Path(__file__).resolve()),
-                '--taggui-opengl-probe',
-            ]
-            probe_env = os.environ.copy()
-            probe_env['QT_OPENGL'] = 'desktop'
-            probe_process = None
-            try:
-                probe_process = subprocess.Popen(
-                    probe_command,
-                    env=probe_env,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
-                )
-                probe_returncode = probe_process.wait(timeout=timeout_seconds)
-                probe_ok = probe_returncode == 0
-                probe_reason = f'exit={probe_returncode}'
-            except subprocess.TimeoutExpired:
-                probe_ok = False
-                probe_reason = f'timeout>{timeout_seconds:.1f}s'
-                # A Windows venv python.exe can be a launcher with the real base
-                # interpreter as its child. Kill the whole probe tree so a wedged
-                # NVIDIA driver call cannot survive the fallback decision.
-                if probe_process is not None:
+    explicit_backend = str(os.getenv('QT_OPENGL', '') or '').strip()
+    skip_probe = os.getenv('TAGGUI_SKIP_OPENGL_PROBE', '0') == '1'
+    if not explicit_backend and not skip_probe:
+        try:
+            timeout_seconds = max(
+                1.0,
+                float(os.getenv('TAGGUI_OPENGL_PROBE_TIMEOUT_SECONDS', '6') or 6),
+            )
+        except (TypeError, ValueError):
+            timeout_seconds = 6.0
+
+        probe_started = time.perf_counter()
+        probe_command = [
+            sys.executable,
+            str(Path(__file__).resolve()),
+            '--taggui-opengl-probe',
+        ]
+        probe_env = os.environ.copy()
+        probe_env['QT_OPENGL'] = 'desktop'
+        probe_process = None
+        try:
+            probe_process = subprocess.Popen(
+                probe_command,
+                env=probe_env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+            )
+            probe_returncode = probe_process.wait(timeout=timeout_seconds)
+            probe_ok = probe_returncode == 0
+            probe_reason = f'exit={probe_returncode}'
+        except subprocess.TimeoutExpired:
+            probe_ok = False
+            probe_reason = f'timeout>{timeout_seconds:.1f}s'
+            # A Windows venv python.exe can be a launcher with the real base
+            # interpreter as its child. Kill the whole probe tree so a wedged
+            # NVIDIA driver call cannot survive the fallback decision.
+            if probe_process is not None:
+                try:
+                    subprocess.run(
+                        [
+                            'taskkill.exe',
+                            '/PID',
+                            str(probe_process.pid),
+                            '/T',
+                            '/F',
+                        ],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=3.0,
+                        check=False,
+                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+                    )
+                except Exception:
                     try:
-                        subprocess.run(
-                            [
-                                'taskkill.exe',
-                                '/PID',
-                                str(probe_process.pid),
-                                '/T',
-                                '/F',
-                            ],
-                            stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL,
-                            timeout=3.0,
-                            check=False,
-                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
-                        )
+                        probe_process.kill()
                     except Exception:
-                        try:
-                            probe_process.kill()
-                        except Exception:
-                            pass
-            except Exception as probe_error:
-                probe_ok = False
-                probe_reason = type(probe_error).__name__
+                        pass
+        except Exception as probe_error:
+            probe_ok = False
+            probe_reason = type(probe_error).__name__
 
-            probe_elapsed_ms = (time.perf_counter() - probe_started) * 1000.0
-            if probe_ok:
-                print(f'[STARTUP] Native OpenGL probe passed in {probe_elapsed_ms:.0f}ms')
-            else:
-                os.environ['QT_OPENGL'] = 'software'
-                print(
-                    '[STARTUP] Native OpenGL probe failed '
-                    f'({probe_reason}, {probe_elapsed_ms:.0f}ms); using software OpenGL'
-                )
+        probe_elapsed_ms = (time.perf_counter() - probe_started) * 1000.0
+        if probe_ok:
+            print(f'[STARTUP] Native OpenGL probe passed in {probe_elapsed_ms:.0f}ms')
+        else:
+            os.environ['QT_OPENGL'] = 'software'
+            print(
+                '[STARTUP] Native OpenGL probe failed '
+                f'({probe_reason}, {probe_elapsed_ms:.0f}ms); using software OpenGL'
+            )
 
-        # Keep Qt on native desktop OpenGL for the shared QOpenGLWidget-based paths.
-        os.environ.setdefault('QT_OPENGL', 'desktop')
+    # Keep Qt on native desktop OpenGL for the shared QOpenGLWidget-based paths.
+    os.environ.setdefault('QT_OPENGL', 'desktop')
 
     try:
         format_hint = QSurfaceFormat()
-        format_hint.setAlphaBufferSize(0)
         format_hint.setSwapInterval(1)
         QSurfaceFormat.setDefaultFormat(format_hint)
     except Exception:

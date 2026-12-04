@@ -27,9 +27,10 @@ class ImageGraphicsView(QGraphicsView):
             ) or ''
         ).strip().lower()
         platform_name = (QApplication.platformName() or '').strip().lower()
+        self._is_wayland = platform_name.startswith('wayland')
         use_raster_viewport = (
             backend_name == 'vlc_experimental'
-            or platform_name.startswith('wayland')
+            or self._is_wayland
         )
         if use_raster_viewport:
             # VLC embeds a native child surface, and Qt's QOpenGLWidget
@@ -42,7 +43,8 @@ class ImageGraphicsView(QGraphicsView):
             # especially during large pans/zooms on high-resolution displays.
             self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
         self._auto_background_brush = None
-        self._sync_palette_background_brush(force=True)
+        if self._is_wayland:
+            self._sync_palette_background_brush(force=True)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self.showContextMenu)
         self.setRenderHint(QPainter.Antialiasing)
@@ -981,7 +983,7 @@ class ImageGraphicsView(QGraphicsView):
 
     def changeEvent(self, event):
         super().changeEvent(event)
-        if event.type() in (
+        if self._is_wayland and event.type() in (
             QEvent.Type.PaletteChange,
             QEvent.Type.ApplicationPaletteChange,
         ):
