@@ -5,6 +5,15 @@ All notable changes to TagGUI Video 1M are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.9] - 2026-12-04
+
+### Fixed
+
+- Thumbnails load in the background in non-paginated folders, and thumbnail cache writes yield while you browse. Cached masonry tiles recover missing dimensions, including the correct proportions for rotated JPEGs.
+- Image extension repairs run in the background. Valid `.jpeg` and `.tiff` filenames keep their extensions.
+- Large collections reuse the seeded random order as missing dimensions are filled in. Page jumps preserve the selected image as neighboring pages load and return to a loaded page if the destination times out.
+- The masonry scrollbar keeps the page preview visible while you drag and lands on the page shown when you release. Pages near either end remain reachable, and dragging to the bottom still reaches the last image.
+
 ## [1.8.8] - 2026-11-29
 
 ### Added
