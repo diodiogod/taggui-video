@@ -12,7 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QFile, QItemSelectionModel, QKeyCombination, QModelIndex, QPersistentModelIndex, QPoint, QPointF, QUrl, Qt, QThread, QTimer, Slot, QSize, QRect, QRectF, Signal
 from PySide6.QtGui import (QAction, QActionGroup, QCloseEvent, QDesktopServices,
                            QCursor, QIcon, QKeySequence, QShortcut, QMouseEvent, QPainter, QColor, QPen, QFont)
-from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QMainWindow,
+from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QInputDialog, QMainWindow,
                                QMessageBox, QStackedWidget, QToolBar, QSlider, QFrame,
                                QVBoxLayout, QWidget, QSizePolicy, QHBoxLayout,
                                QLabel, QPushButton, QLineEdit, QTextEdit, QPlainTextEdit, QMenu,
@@ -57,6 +57,7 @@ from utils.instance_relay import remember_preferred_server_name
 from utils.lazy_tokenizer import LazyTokenizer
 from utils.load_options import LimitedLoadOptions
 from utils.qt_event_safety import safe_event_type
+from utils.search_text import tag_search_highlight
 from utils.settings import DEFAULT_SETTINGS, settings, get_tag_separator
 from utils.sidecar import (
     is_taggui_metadata_dict,
@@ -8982,6 +8983,9 @@ class MainWindow(QMainWindow):
         self._secondary_browser.context_activated.connect(
             self._on_secondary_context_activated
         )
+        self._secondary_browser.proxy_image_list_model.filter_changed.connect(
+            self.refresh_tag_search_highlights
+        )
         self._secondary_browser.image_list_model.new_media_refresh_finished.connect(
             self._on_new_media_refresh_finished
         )
@@ -10063,6 +10067,28 @@ class MainWindow(QMainWindow):
         settings_dialog.exec()
 
     @Slot()
+    def show_tag_search_dialog(self):
+        if self._resolve_directory_target_browser_name() == 'secondary':
+            dock = self._secondary_browser.dock
+        else:
+            dock = self.image_list
+        query, _ = dock.filter_line_edit.tag_search_parts()
+        text, accepted = QInputDialog.getText(
+            self, 'Search in Tags',
+            'Find text in tags. Leave empty to clear the search.',
+            QLineEdit.EchoMode.Normal, query,
+        )
+        if accepted:
+            dock.filter_line_edit.set_tag_search(text)
+
+    @Slot()
+    def refresh_tag_search_highlights(self):
+        proxy = self.image_tags_editor.proxy_image_list_model
+        term = tag_search_highlight(proxy.filter)
+        self.image_tags_editor.image_tags_list.delegate.set_tag_search_text(term)
+        self.all_tags_editor.all_tags_list.delegate.set_tag_search_text(term)
+
+    @Slot()
     def show_find_and_replace_dialog(self):
         from dialogs.find_and_replace_dialog import FindAndReplaceDialog
         find_and_replace_dialog = FindAndReplaceDialog(
@@ -10232,8 +10258,8 @@ class MainWindow(QMainWindow):
                 select_index = self._session_settings_value('image_index', 0, value_type=int) or 0
                 self.image_list.list_view.setCurrentIndex(
                     self.proxy_image_list_model.index(select_index, 0))
-        else:
-            # Select the first image.
+        elif self.image_list_model._view_prepare_owner is None:
+            # Paginated filters select their first result once the new view is accepted.
             self.image_list.list_view.setCurrentIndex(
                 self.proxy_image_list_model.index(0, 0))
 
@@ -11288,18 +11314,12 @@ class MainWindow(QMainWindow):
         escaped_selected_tag = (selected_tag.replace('\\', '\\\\')
                                 .replace('"', r'\"').replace("'", r"\'"))
         tag_filter = f'tag:"{escaped_selected_tag}"'
-        if composition_mode == 'replace':
-            self.image_list.filter_line_edit.setText(tag_filter)
-            return
-
-        current_filter = self.image_list.filter_line_edit.text().strip()
-        if not current_filter:
-            self.image_list.filter_line_edit.setText(tag_filter)
-            return
-
-        operator = 'OR' if composition_mode == 'or' else 'AND'
-        self.image_list.filter_line_edit.setText(
-            f'({current_filter}) {operator} {tag_filter}')
+        filter_edit = self.image_list.filter_line_edit
+        search_term, current_filter = filter_edit.tag_search_parts()
+        if composition_mode != 'replace' and current_filter:
+            operator = 'OR' if composition_mode == 'or' else 'AND'
+            tag_filter = f'({current_filter}) {operator} {tag_filter}'
+        filter_edit.setText(filter_edit.with_tag_search(search_term, tag_filter))
 
     @Slot(str)
     def add_tag_to_selected_images(self, tag: str):

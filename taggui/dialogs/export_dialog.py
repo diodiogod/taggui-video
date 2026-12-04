@@ -492,12 +492,11 @@ class ExportDialog(QDialog):
         width = self.statistics_table.model().index(row, 0).data()
         height = self.statistics_table.model().index(row, 1).data()
         add_filter = f'target:{width}:{height}'
-        text = self.image_list.filter_line_edit.text().strip()
-        if text != '':
-            text = text if text.startswith('(') else f'({text})'
-            self.image_list.filter_line_edit.setText(f'{add_filter} AND {text}')
-        else:
-            self.image_list.filter_line_edit.setText(add_filter)
+        filter_edit = self.image_list.filter_line_edit
+        search_term, base_filter = filter_edit.tag_search_parts()
+        if base_filter:
+            add_filter = f'{add_filter} AND ({base_filter})'
+        filter_edit.setText(filter_edit.with_tag_search(search_term, add_filter))
         self.close()
 
     @Slot()

@@ -836,6 +836,11 @@ class MenuManager(QObject):
 
         edit_menu.addSeparator()
 
+        search_tags_action = QAction('Search in Tags…', parent=self.main_window)
+        search_tags_action.setShortcut(QKeySequence('Ctrl+F'))
+        search_tags_action.triggered.connect(self.main_window.show_tag_search_dialog)
+        edit_menu.addAction(search_tags_action)
+
         find_and_replace_action = QAction('Find and Replace...', parent=self.main_window)
         find_and_replace_action.setShortcut(QKeySequence('Ctrl+R'))
         find_and_replace_action.triggered.connect(

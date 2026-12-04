@@ -1800,6 +1800,10 @@ class ImageList(QDockWidget):
 
     def _on_ordered_view_ready(self, result):
         reason = result['request']['reason']
+        if reason == 'filter':
+            if result['total'] > 0:
+                self._select_accepted_filter_result(result['target'])
+            return
         if reason in ('metadata', 'refresh'):
             if (result['total'] > 0 and result['request']['restore_selection']
                     and result['request']['selected_path'] is not None):
@@ -1838,6 +1842,18 @@ class ImageList(QDockWidget):
         self.list_view.layout_ready.connect(self._do_scroll_after_sort)
         QTimer.singleShot(0, self, self._do_scroll_after_sort)
         QTimer.singleShot(1000, self, self._do_scroll_after_sort)
+
+    def _select_accepted_filter_result(self, target_global: int):
+        """Select the result already loaded by filter preparation."""
+        proxy = self.proxy_image_list_model
+        source = proxy.sourceModel()
+        row = source.get_loaded_row_for_global_index(target_global)
+        index = proxy.mapFromSource(source.index(row, 0))
+        if not index.isValid():
+            return
+        self._rebind_refresh_selection_anchor(target_global)
+        self.list_view._user_click_selection_frozen_until = 0.0
+        self.list_view.set_current_index_preserving_virtual_selection(index)
 
     def _rebind_refresh_selection_anchor(self, target_global: int):
         """Keep delayed layout work attached to the refreshed selected path."""

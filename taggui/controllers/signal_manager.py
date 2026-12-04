@@ -312,6 +312,8 @@ class SignalManager:
                 image_list.list_view.currentIndex()))
         proxy_image_list_model.filter_changed.connect(
             self._update_filtered_tag_counts)
+        proxy_image_list_model.filter_changed.connect(
+            self.main_window.refresh_tag_search_highlights)
         # Connect deletion marking signals
         image_list.deletion_marking_changed.connect(self._update_delete_button_visibility)
 

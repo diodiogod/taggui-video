@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDockWidget,
                                QProgressBar, QSizeGrip, QSizePolicy, QSplitter)
 from pyparsing import (CaselessKeyword, CaselessLiteral, Combine, Group, OpAssoc,
                        Optional, ParseException, QuotedString, Suppress, Word,
-                       infix_notation, nums, one_of, printables)
+                       infix_notation, nums, one_of, original_text_for, printables)
 
 from models.proxy_image_list_model import ProxyImageListModel
 from models.image_list_model import natural_sort_key
@@ -58,6 +58,8 @@ def replace_filter_wildcards(filter_: str | list) -> str | list:
     """
     if isinstance(filter_, str):
         filter_ = filter_.replace(r'\*', '[*]').replace(r'\?', '[?]')
+        return filter_
+    if len(filter_) == 2 and filter_[0] == 'search':
         return filter_
     replaced_filter = []
     for element in filter_:
@@ -473,6 +475,10 @@ class FilterLineEdit(QLineEdit):
                                     | QuotedString(quote_char="'",
                                                    esc_char='\\')
                                     | Word(printables, exclude_chars='()'))
+        search_filter = Group(
+            CaselessKeyword('search') + Suppress(':')
+            + QuotedString('"', esc_char='\\', convert_whitespace_escapes=False)
+        )
         string_filter_keys = ['tag', 'caption', 'ideogram', 'ideogram_color', 'marking', 'marking_type', 'crops', 'visible',
                               'name', 'path', 'size', 'target', 'love', 'bomb', 'review']
         string_filter_expressions = [Group(CaselessLiteral(key) + Suppress(':')
@@ -487,7 +493,7 @@ class FilterLineEdit(QLineEdit):
                                      for key in number_filter_keys]
         string_filter_expressions = reduce(or_, string_filter_expressions)
         number_filter_expressions = reduce(or_, number_filter_expressions)
-        filter_expressions = (string_filter_expressions
+        filter_expressions = (search_filter | string_filter_expressions
                               | number_filter_expressions
                               | optionally_quoted_string)
         self.filter_text_parser = infix_notation(
@@ -496,6 +502,12 @@ class FilterLineEdit(QLineEdit):
             [(CaselessKeyword('NOT'), 1, OpAssoc.RIGHT),
              (CaselessKeyword('AND'), 2, OpAssoc.LEFT),
              (CaselessKeyword('OR'), 2, OpAssoc.LEFT)])
+        self._tag_search_parser = (
+            search_filter('search')
+            + Optional(Suppress(CaselessKeyword('AND') + '(')
+                       + original_text_for(self.filter_text_parser)('base')
+                       + Suppress(')'))
+        ).parse_with_tabs()
         self._suggestion_popup = FilterSuggestionPopup(self)
         self._suggestion_popup.template_selected.connect(
             self._insert_filter_template)
@@ -516,6 +528,31 @@ class FilterLineEdit(QLineEdit):
         self._suggestion_action.triggered.connect(
             self.toggle_suggestion_popup)
         self._suggestion_action.setToolTip('Show filter suggestions')
+
+    def tag_search_parts(self) -> tuple[str, str]:
+        """Separate the leading search clause from the original filter text."""
+        text = self.text().strip()
+        try:
+            parts = self._tag_search_parser.parse_string(text, parse_all=True)
+        except ParseException:
+            return '', text
+        return parts.search[1], parts.get('base', '')
+
+    @staticmethod
+    def with_tag_search(term: str, base_filter: str) -> str:
+        term = term.strip()
+        if not term:
+            return base_filter
+        escaped_term = term.replace('\\', '\\\\').replace('"', r'\"')
+        clause = f'search:"{escaped_term}"'
+        return f'{clause} AND ({base_filter})' if base_filter else clause
+
+    def set_tag_search(self, term: str):
+        _, base_filter = self.tag_search_parts()
+        filter_text = self.with_tag_search(term, base_filter)
+        if filter_text != self.text():
+            self.setText(filter_text)
+            self.apply_requested.emit()
 
     def _build_suggestion_icon(self) -> QIcon:
         device_ratio = max(1.0, self.devicePixelRatioF())

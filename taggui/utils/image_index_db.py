@@ -19,6 +19,7 @@ from utils.review_marks import (
     normalize_review_state,
 )
 from utils.settings import settings, DEFAULT_SETTINGS
+from utils.search_text import matches_tag_search
 from utils.background_progress import check_cancelled
 from utils.sqlite_batches import execute_insert_batches
 from utils.sidecar import preferred_taggui_sidecar_read_path, read_taggui_metadata
@@ -471,6 +472,7 @@ class ImageIndexDB:
         self.conn.create_function('TAGGUI_NAME_MATCH', 2, self._sql_name_match)
         self.conn.create_function('TAGGUI_PATH_MATCH', 3, self._sql_path_match)
         self.conn.create_function('TAGGUI_LABEL_MATCH', 2, self._sql_label_match)
+        self.conn.create_function('TAGGUI_TAG_SEARCH', 2, matches_tag_search, deterministic=True)
         def regexp(pattern, string):
             if string is None:
                 return False

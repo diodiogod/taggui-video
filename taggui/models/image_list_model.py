@@ -4290,6 +4290,13 @@ class ImageListModel(QAbstractListModel):
                             (val,),
                         )
 
+                if op == 'search':
+                    return (
+                        "EXISTS(SELECT 1 FROM image_tags WHERE image_id=images.id AND "
+                        + real_tag_sql + " AND TAGGUI_TAG_SEARCH(tag, ?))",
+                        (val,),
+                    )
+
                 if op == 'caption':
                     pattern = contains_pattern(val)
                     return (
@@ -10536,6 +10543,17 @@ class ImageListModel(QAbstractListModel):
     def _on_sidecar_tag_migration_applied(self, _count: int):
         """Refresh paginated views after background DB tag migration."""
         if not self._paginated_mode:
+            return
+        pending = self._view_prepare_owner
+        if pending is not None and pending['reason'] in ('filter', 'filter_clear'):
+            # Recount and select from the accepted query using the imported tags.
+            # A page-only reload would cancel this request and keep its old total.
+            self.prepare_ordered_view(
+                reason=pending['reason'], selected_path=pending['selected_path'],
+            )
+            return
+        if pending is None and 'image_tags' in self._filter_sql:
+            self.prepare_ordered_view(reason='metadata' if self._total_count else 'filter')
             return
         self._reload_loaded_pages_after_paginated_tag_change()
 

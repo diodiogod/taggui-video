@@ -1,7 +1,9 @@
-from PySide6.QtCore import QEvent, QItemSelectionModel, Qt
+from PySide6.QtCore import QEvent, QItemSelectionModel, QRect, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QFrame, QPlainTextEdit, QStyledItemDelegate, QStyle
 
 from utils.spell_highlighter import SpellHighlighter
+from utils.search_text import matches_tag_search
 from utils.settings import settings
 
 
@@ -9,12 +11,28 @@ class TextEditItemDelegate(QStyledItemDelegate):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.zoom_multiplier = 1.0
+        self._tag_search_text = ''
 
     def paint(self, painter, option, index):
         # Add some left padding.
         option.rect.adjust(4, 0, 0, 0)
         # Use parent's paint to properly handle text wrapping and alignment
         super().paint(painter, option, index)
+        self.paint_tag_search_marker(painter, option, index)
+
+    def set_tag_search_text(self, term: str):
+        if self._tag_search_text != term:
+            self._tag_search_text = term
+            self.parent().viewport().update()
+
+    def paint_tag_search_marker(self, painter, option, index):
+        if not self._tag_search_text:
+            return
+        text = index.data(Qt.ItemDataRole.EditRole)
+        if isinstance(text, str) and matches_tag_search(text, self._tag_search_text):
+            rect = option.rect
+            marker = QRect(rect.left(), rect.top() + 2, 3, rect.height() - 4)
+            painter.fillRect(marker, QColor('#f4b942'))
 
     def createEditor(self, parent, option, index):
         editor = QPlainTextEdit(parent)

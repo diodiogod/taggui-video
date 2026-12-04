@@ -17,7 +17,9 @@ from utils.ideogram_caption import (
     IdeogramCaptionError, discover_ideogram_caption, discover_ideogram_search_text,
     ideogram_caption_chips,
 )
-from utils.search_text import contains_pattern, tag_pattern, palette_pattern, matches_like
+from utils.search_text import (
+    contains_pattern, tag_pattern, palette_pattern, matches_like, matches_tag_search,
+)
 from utils.review_marks import parse_review_flag_token
 import utils.target_dimension as target_dimension
 
@@ -245,6 +247,8 @@ class ProxyImageListModel(QSortFilterProxyModel):
                 pattern = tag_pattern(filter_[1])
                 return any((tag == filter_[1] if pattern is None else matches_like(tag, pattern))
                            for tag in self._real_tags(image))
+            if op == 'search':
+                return any(matches_tag_search(tag, filter_[1]) for tag in self._real_tags(image))
             if op == 'caption':
                 ideogram_text = discover_ideogram_search_text(image.path)
                 pattern = contains_pattern(filter_[1])

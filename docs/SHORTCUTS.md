@@ -10,6 +10,7 @@ This page collects the most useful keyboard shortcuts and quick actions currentl
 - Previous or next image fallback: `Up` / `Down`
 - Previous or next image with mouse side buttons: mouse `Back` / `Forward`
 - Jump to the first untagged image: `Ctrl` + `J`
+- Press `Ctrl` + `F` to search the active gallery by tag text and mark matching rows in the tag panels. Submit an empty search to restore the previous filter.
 - Focus `Filter Images`: `Alt` + `F`
 - Focus `Add Tag`: `Alt` + `A`
 - Focus `Image Tags`: `Alt` + `I`

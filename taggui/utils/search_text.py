@@ -1,9 +1,4 @@
-"""Text patterns shared by SQL searches and live-image membership checks.
-
-Preserve TagGUI's existing database rules; this is not a new search syntax.
-LIKE folds ASCII case only, with %/_ wildcards and no ESCAPE clause. Other
-glob-based filters (name, path and marking labels) retain their own rules.
-"""
+"""Text matching shared by paginated searches and live-image filters."""
 from fnmatch import translate
 from functools import lru_cache
 import re
@@ -14,6 +9,20 @@ _ASCII_LOWER = str.maketrans('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrst
 
 def contains_pattern(value):
     return f'%{value}%'
+
+
+def matches_tag_search(text: str | None, term: str) -> bool:
+    """Match a literal tag substring with Unicode case folding."""
+    return bool(text and term and term.casefold() in text.casefold())
+
+
+def tag_search_highlight(filter_node) -> str:
+    """Read the positive leading search created by the Search in Tags action."""
+    if isinstance(filter_node, list) and len(filter_node) >= 3 and filter_node[1] == 'AND':
+        filter_node = filter_node[0]
+    if isinstance(filter_node, list) and len(filter_node) == 2 and filter_node[0] == 'search':
+        return filter_node[1]
+    return ''
 
 
 def tag_pattern(value):

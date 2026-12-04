@@ -249,6 +249,7 @@ class AllTagsItemDelegate(TextEditItemDelegate):
         painter.setFont(count_font)
         painter.drawText(count_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, count_text)
         painter.restore()
+        self.paint_tag_search_marker(painter, option, index)
 
     def sizeHint(self, option, index):
         size = super().sizeHint(option, index)

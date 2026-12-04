@@ -317,6 +317,7 @@ class CaptionStatusItemDelegate(TextEditItemDelegate):
             self._paint_directional_phrases(
                 painter, option, index, status
             )
+            self.paint_tag_search_marker(painter, option, index)
             return
 
         paint_option = QStyleOptionViewItem(option)
