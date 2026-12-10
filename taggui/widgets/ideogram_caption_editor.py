@@ -1958,14 +1958,7 @@ class IdeogramCaptionEditor(QDockWidget):
         *,
         elements: list[IdeogramElement] | None = None,
     ) -> IdeogramCaption:
-        dimensions = self.current_image.valid_dimensions()
-        aspect_ratio = None
-        if dimensions is not None:
-            width, height = dimensions
-            divisor = _greatest_common_divisor(width, height)
-            aspect_ratio = f"{width // divisor}:{height // divisor}"
         return IdeogramCaption(
-            aspect_ratio=aspect_ratio,
             high_level_description="",
             compositional_background="",
             elements=list(elements or []),
@@ -2198,12 +2191,6 @@ class IdeogramCaptionEditor(QDockWidget):
             self.status_clear_timer.start()
         else:
             self.status_clear_timer.stop()
-
-
-def _greatest_common_divisor(a: int, b: int) -> int:
-    while b:
-        a, b = b, a % b
-    return max(1, abs(a))
 
 
 class _ConvertibleMarking:

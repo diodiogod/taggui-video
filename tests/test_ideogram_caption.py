@@ -12,6 +12,7 @@ from taggui.utils.ideogram_caption import (
     discover_ideogram_caption,
     export_ideogram_jsonl,
     ideogram_caption_path,
+    ideogram_caption_response_format,
     load_ideogram_caption,
     parse_ideogram_caption_text,
     pixel_rect_to_bbox,
@@ -114,6 +115,21 @@ def test_save_uses_preferred_name_and_normalizes_palette(tmp_path):
     )
 
 
+def test_resaving_legacy_caption_omits_aspect_ratio(tmp_path):
+    media_path = tmp_path / "sample.png"
+    caption_path = ideogram_caption_path(media_path)
+    original = _caption_payload()
+    caption_path.write_text(
+        json.dumps({"aspect_ratio": "3:2", **original}), encoding="utf-8"
+    )
+
+    caption = discover_ideogram_caption(media_path)
+    assert caption.aspect_ratio == "3:2"
+    save_ideogram_caption(media_path, caption, pretty=True)
+
+    assert json.loads(caption_path.read_text(encoding="utf-8")) == original
+
+
 def test_converts_pixel_rect_to_yx_bbox():
     assert pixel_rect_to_bbox(400, 100, 1000, 500, 2000, 1000) == (
         100,
@@ -163,6 +179,22 @@ def test_parses_fenced_model_json_with_trailing_comma():
     caption = parse_ideogram_caption_text(text)
 
     assert caption.elements[0].desc == "face"
+
+
+@pytest.mark.parametrize("aspect_ratio", ["3:2", "auto", [3, 2]])
+def test_model_output_ignores_aspect_ratio(aspect_ratio):
+    expected = _caption_payload()
+    response = json.dumps({"aspect_ratio": aspect_ratio, **expected})
+
+    assert parse_ideogram_caption_text(response).to_dict() == expected
+
+
+def test_model_output_still_rejects_out_of_range_bbox():
+    payload = {"aspect_ratio": "auto", **_caption_payload()}
+    payload["compositional_deconstruction"]["elements"][0]["bbox"][2] = 1100
+
+    with pytest.raises(IdeogramCaptionError, match="between 0 and 1000"):
+        parse_ideogram_caption_text(json.dumps(payload))
 
 
 def test_preserves_and_appends_locked_regions():
@@ -258,10 +290,10 @@ def test_exports_only_valid_ideogram_captions_to_jsonl(tmp_path):
     missing_media = tmp_path / "missing.png"
     for path in (valid_media, invalid_media, missing_media):
         path.write_bytes(b"")
-    ideogram_caption_path(valid_media).write_text(
-        json.dumps(_caption_payload()),
-        encoding="utf-8",
-    )
+    valid_caption_path = ideogram_caption_path(valid_media)
+    original = _caption_payload()
+    legacy_caption = json.dumps({"aspect_ratio": "3:2", **original})
+    valid_caption_path.write_text(legacy_caption, encoding="utf-8")
     ideogram_caption_path(invalid_media).write_text("{bad", encoding="utf-8")
     destination = tmp_path / "captions.jsonl"
 
@@ -274,8 +306,8 @@ def test_exports_only_valid_ideogram_captions_to_jsonl(tmp_path):
     assert count == 1
     row = json.loads(destination.read_text(encoding="utf-8"))
     assert row["file_name"] == "valid.png"
-    exported_caption = json.loads(row["caption"])
-    assert exported_caption["compositional_deconstruction"]["elements"]
+    assert json.loads(row["caption"]) == original
+    assert valid_caption_path.read_text(encoding="utf-8") == legacy_caption
 
 
 class _FakeRect:
@@ -325,6 +357,15 @@ def test_build_prompt_seeds_taggui_markings(tmp_path):
     assert seeds[0].desc == "face"
     assert seeds[0].bbox == (200, 100, 600, 400)
     assert "Preserve these locked regions" in prompt
+    assert "Image aspect ratio is 1:1." in prompt
+    assert "aspect_ratio" not in prompt
+
+
+def test_remote_ideogram_schema_accepts_model_caption_keys_only():
+    schema = ideogram_caption_response_format()["json_schema"]["schema"]
+    assert set(schema["properties"]) == set(_caption_payload())
+    assert "aspect_ratio" not in schema["required"]
+    assert schema["additionalProperties"] is False
 
 
 def test_custom_prompt_keeps_locked_region_context(tmp_path):

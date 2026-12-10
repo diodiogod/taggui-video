@@ -91,10 +91,6 @@ def ideogram_caption_response_format() -> dict[str, Any]:
     schema = {
         "type": "object",
         "properties": {
-            "aspect_ratio": {
-                "type": "string",
-                "pattern": r"^[1-9][0-9]*:[1-9][0-9]*$",
-            },
             "high_level_description": {"type": "string"},
             "style_description": style_schema,
             "compositional_deconstruction": {
@@ -111,7 +107,6 @@ def ideogram_caption_response_format() -> dict[str, Any]:
             },
         },
         "required": [
-            "aspect_ratio",
             "high_level_description",
             "compositional_deconstruction",
         ],
@@ -201,6 +196,7 @@ class IdeogramCaption:
     elements: list[IdeogramElement]
     high_level_description: str | None = None
     style_description: dict[str, Any] | None = None
+    # Older sidecars carried captioning context alongside the model fields.
     aspect_ratio: str | None = None
     source_path: Path | None = field(default=None, compare=False)
 
@@ -263,9 +259,8 @@ class IdeogramCaption:
         )
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize the fields accepted by the Ideogram caption schema."""
         payload: dict[str, Any] = {}
-        if self.aspect_ratio is not None:
-            payload["aspect_ratio"] = self.aspect_ratio
         if self.high_level_description is not None:
             payload["high_level_description"] = self.high_level_description
         if self.style_description is not None:
@@ -401,8 +396,8 @@ def build_ideogram_caption_prompt(
             "Schema rules:\n"
             "- Use bbox coordinates on a 0-1000 grid ordered [y1,x1,y2,x2].\n"
             "- Keep keys in schema order.\n"
-            "- Allowed top-level keys are aspect_ratio, "
-            "high_level_description, style_description, and "
+            "- Allowed top-level keys are high_level_description, "
+            "style_description, and "
             "compositional_deconstruction.\n"
             "- high_level_description should be a one- or two-sentence summary.\n"
             "- compositional_deconstruction must contain background and "
@@ -449,7 +444,7 @@ def _render_user_ideogram_prompt(
 ) -> str:
     replacements = {
         "aspect_ratio_section": (
-            f"\n\nImage context:\n- Use aspect_ratio {aspect_ratio}."
+            f"\n\nImage context:\n- Image aspect ratio is {aspect_ratio}."
             if aspect_ratio
             else ""
         ),
@@ -500,6 +495,7 @@ def _compact_prompt_whitespace(text: str) -> str:
 def _normalize_ideogram_caption_payload(payload: dict[str, Any]) -> dict[str, Any]:
     """Repair common LLM schema drift before strict validation."""
     normalized = copy.deepcopy(payload)
+    normalized.pop("aspect_ratio", None)
     _normalize_style_description_payload(normalized)
     _normalize_deconstruction_payload(normalized)
     _normalize_elements_payload(normalized)
@@ -787,9 +783,7 @@ def merge_image_markings_into_ideogram(
     except IdeogramCaptionError:
         raise
     if caption is None:
-        divisor = _gcd(width, height)
         caption = IdeogramCaption(
-            aspect_ratio=f"{width // divisor}:{height // divisor}",
             high_level_description="",
             compositional_background="",
             elements=[],

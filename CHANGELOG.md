@@ -5,6 +5,12 @@ All notable changes to TagGUI Video 1M are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.12] - 2026-12-10
+
+### Fixed
+
+- Saved Ideogram caption sidecars and JSONL exports omit `aspect_ratio`. Auto-Captioner can save an otherwise valid caption when the model returns this field with a malformed value. TagGUI removes the field from older sidecars when they are saved again.
+
 ## [1.8.11] - 2026-12-04
 
 ### Fixed

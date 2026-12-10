@@ -16,13 +16,14 @@ TagGUI accepts a legacy sibling `.json` file only when its contents match the Id
 
 The main fields are:
 
-- `aspect_ratio`
 - `high_level_description`
 - optional `style_description`
 - `compositional_deconstruction.background`
 - `compositional_deconstruction.elements`
 
 Each element is `obj` or `text`, has a description, and may contain a bounding box and color palette. Text elements also store the exact visible text. Bounding boxes use `[y1, x1, y2, x2]` coordinates on a `0-1000` grid.
+
+TagGUI can open older sidecars containing `aspect_ratio` and omits that field when saving or exporting a caption.
 
 ## Creating a Caption
 

@@ -84,7 +84,7 @@ card; click an unlinked chain to display the drag instruction.
 
 ### Build Ideogram Regions
 
-Converts current non-crop TagGUI markings into Ideogram object elements. Existing structured captions are preserved, exact duplicate regions are skipped, and new sidecars use the image aspect ratio.
+Converts current non-crop TagGUI markings into Ideogram object elements. The step preserves existing caption content, skips exact duplicate regions, and uses the image dimensions to normalize bounding boxes.
 
 ### Auto Caption
 

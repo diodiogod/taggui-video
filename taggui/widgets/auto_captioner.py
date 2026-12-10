@@ -100,7 +100,7 @@ IDEOGRAM_JSON_SYSTEM_PROMPT = (
     'appears to be, probably, possibly, various, several, or similar filler.\n'
     '\n'
     'Top-level schema:\n'
-    '- Allowed top-level keys are aspect_ratio, high_level_description, '
+    '- Allowed top-level keys are high_level_description, '
     'style_description, and compositional_deconstruction.\n'
     '- Keep keys in that order when present.\n'
     '- compositional_deconstruction is required.\n'
