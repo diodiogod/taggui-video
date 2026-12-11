@@ -12,7 +12,7 @@ from PySide6.QtGui import (QAction, QColor, QContextMenuEvent, QFont,
 from PySide6.QtWidgets import (QApplication, QListWidget, QListWidgetItem,
                                QMenu, QPlainTextEdit, QTextEdit)
 
-from skins.application import set_skin_stylesheet
+from skins.application import panel_zoom_scale, set_skin_stylesheet
 from utils.spell_highlighter import SpellHighlighter
 from utils.grammar_checker import GrammarChecker, GrammarCheckMode, GrammarIssue, IssueType
 from utils.settings import settings, DEFAULT_SETTINGS
@@ -594,14 +594,20 @@ class DescriptiveTextEdit(QPlainTextEdit):
                 # Scroll down = zoom out (smaller font)
                 new_zoom = max(self.current_zoom - self.zoom_step, self.min_zoom)
 
-            if new_zoom != self.current_zoom:
-                self.current_zoom = new_zoom
-                self._apply_zoom(self.current_zoom)
-                # Save to settings
-                settings.setValue('descriptive_mode_zoom', self.current_zoom)
+            self.set_text_zoom(new_zoom)
             event.accept()
         else:
             super().wheelEvent(event)
+
+    def set_text_zoom(self, percent: int):
+        percent = max(self.min_zoom, min(self.max_zoom, percent))
+        if percent != self.current_zoom:
+            self.current_zoom = percent
+            self.refresh_text_zoom()
+            settings.setValue('descriptive_mode_zoom', percent)
+
+    def refresh_text_zoom(self):
+        self._apply_zoom(self.current_zoom)
 
     def _apply_zoom(self, zoom_percent: int):
         """Apply zoom level to descriptive text editor."""
@@ -609,7 +615,7 @@ class DescriptiveTextEdit(QPlainTextEdit):
         base_font_size = 10
         scaled_font_size = int(base_font_size * zoom_percent / 100)
         font = QFont(self._zoom_base_font)
-        font.setPointSize(max(8, min(32, scaled_font_size)))
+        font.setPointSizeF(max(8, min(32, scaled_font_size)) * panel_zoom_scale(self))
         self.setFont(font)
         set_skin_stylesheet(self, '', 'caption-text', scale=zoom_percent / 100)
 

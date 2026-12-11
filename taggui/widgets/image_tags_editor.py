@@ -5,7 +5,7 @@ from PySide6.QtCore import (QEvent, QItemSelectionModel, QModelIndex, QStringLis
 from PySide6.QtGui import (QColor, QCloseEvent, QKeyEvent, QIcon, QFont,
                            QMouseEvent, QPainter, QPalette, QPen, QTextCursor,
                            QTextDocument, QTextCharFormat, QWheelEvent)
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QCompleter, QDockWidget,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QCompleter, QDockWidget,
                                QHBoxLayout, QLabel, QLineEdit, QListView,
                                QMenu, QMessageBox, QPushButton, QStackedWidget, QStyle,
                                QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget)
@@ -17,7 +17,7 @@ else:
 
 from models.proxy_image_list_model import ProxyImageListModel
 from models.tag_counter_model import TagCounterModel
-from skins.application import set_skin_stylesheet
+from skins.application import panel_zoom_scale, set_skin_stylesheet
 from utils.image import Image
 from utils.caption_annotations import (
     caption_attention_counts,
@@ -461,13 +461,11 @@ class ImageTagsList(QListView):
         image_tag_list_model: QStringListModel,
         deletion_requested=None,
         *,
-        lightweight_zoom: bool = False,
         delegate_cls=TextEditItemDelegate,
     ):
         super().__init__()
         self.image_tag_list_model = image_tag_list_model
         self.deletion_requested = deletion_requested
-        self.lightweight_zoom = lightweight_zoom
         self.setModel(self.image_tag_list_model)
         self.delegate = delegate_cls(self)
         self.setItemDelegate(self.delegate)
@@ -613,14 +611,20 @@ class ImageTagsList(QListView):
                 # Scroll down = zoom out (smaller tags)
                 new_zoom = max(self.current_zoom - self.zoom_step, self.min_zoom)
 
-            if new_zoom != self.current_zoom:
-                self.current_zoom = new_zoom
-                self._apply_zoom(self.current_zoom)
-                # Save to settings
-                settings.setValue('tag_list_zoom', self.current_zoom)
+            self.set_text_zoom(new_zoom)
             event.accept()
         else:
             super().wheelEvent(event)
+
+    def set_text_zoom(self, percent: int):
+        percent = max(self.min_zoom, min(self.max_zoom, percent))
+        if percent != self.current_zoom:
+            self.current_zoom = percent
+            self.refresh_text_zoom()
+            settings.setValue('tag_list_zoom', percent)
+
+    def refresh_text_zoom(self):
+        self._apply_zoom(self.current_zoom)
 
     def _apply_zoom(self, zoom_percent: int):
         """Apply zoom level to tag list (scales font and row heights)."""
@@ -628,22 +632,16 @@ class ImageTagsList(QListView):
         base_font_size = 10
         scaled_font_size = int(base_font_size * zoom_percent / 100)
         font = QFont(self._zoom_base_font)
-        font.setPointSize(max(8, min(32, scaled_font_size)))
+        scale = panel_zoom_scale(self)
+        font.setPointSizeF(max(8, min(32, scaled_font_size)) * scale)
         self.setFont(font)
         set_skin_stylesheet(self, '', 'tag-list', scale=zoom_percent / 100)
 
         # Update delegate's zoom multiplier for row height scaling
-        self.delegate.set_zoom_multiplier(zoom_percent)
+        self.delegate.set_zoom_multiplier(zoom_percent * scale)
 
-        if self.lightweight_zoom:
-            self.doItemsLayout()
-            self.viewport().update()
-            return
-
-        # Reset all row heights to trigger recalculation with new zoom
-        for row in range(self.model().rowCount()):
-            self.openPersistentEditor(self.model().index(row, 0))
-            self.closePersistentEditor(self.model().index(row, 0))
+        self.doItemsLayout()
+        self.viewport().update()
 
 
 class IdeogramCaptionList(ImageTagsList):
@@ -873,7 +871,6 @@ class ImageTagsEditor(QDockWidget):
         self.ideogram_caption_list = IdeogramCaptionList(
             self.ideogram_tag_list_model,
             deletion_requested=self._request_ideogram_rows_delete,
-            lightweight_zoom=True,
             delegate_cls=IdeogramCaptionItemDelegate,
         )
         self.ideogram_caption_list.setSelectionMode(
@@ -942,6 +939,7 @@ class ImageTagsEditor(QDockWidget):
         layout.addWidget(self.caption_stack)
         layout.addWidget(self.token_count_label)
         self.setWidget(container)
+        self.topLevelChanged.connect(self._queue_title_bar_update)
 
         # When a tag is added, select it and scroll to the bottom of the list.
         self.image_tag_list_model.rowsInserted.connect(
@@ -1518,6 +1516,38 @@ class ImageTagsEditor(QDockWidget):
         self.ideogram_caption_create_requested.emit()
         if self._ideogram_available:
             self.set_caption_mode('ideogram')
+
+    @Slot(bool)
+    def _queue_title_bar_update(self, floating: bool):
+        if floating:
+            QTimer.singleShot(0, self, self._sync_title_bar)
+        else:
+            self._sync_title_bar()
+
+    @Slot(QDockWidget)
+    def finish_title_bar_drag(self, dock: QDockWidget):
+        if dock is self:
+            self._sync_title_bar()
+
+    def _sync_title_bar(self):
+        title = self._title_widget
+        layout = self.widget().layout()
+        if self.isFloating() and self.titleBarWidget() is title:
+            # Let the drag finish before Qt recreates the floating frame.
+            dock_drag = getattr(self.parentWidget(), '_dock_drag', None)
+            if dock_drag is not None and dock_drag.drag is not None and dock_drag.drag.dock is self:
+                return
+            self.setTitleBarWidget(None)
+            layout.insertWidget(0, title)
+            title.show()
+            window = self.windowHandle()
+            if window is not None and QApplication.platformName() == 'windows':
+                # The window was first created frameless, so Qt skipped native caption theming.
+                QApplication.sendEvent(window, QEvent(QEvent.Type.ApplicationPaletteChange))
+        elif not self.isFloating() and self.titleBarWidget() is None:
+            layout.removeWidget(title)
+            self.setTitleBarWidget(title)
+            title.show()
 
     def _apply_caption_mode_title_style(self):
         if not getattr(self, '_ideogram_available', False):

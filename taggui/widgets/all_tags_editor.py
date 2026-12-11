@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox,
 
 from models.proxy_tag_counter_model import ProxyTagCounterModel
 from models.tag_counter_model import TagCounterModel
-from skins.application import set_skin_stylesheet
+from skins.application import panel_zoom_scale, set_skin_stylesheet
 from utils.big_widgets import TallPushButton
 from utils.enums import AllTagsSortBy, SortOrder
 from utils.settings import settings
@@ -319,10 +319,7 @@ class AllTagsList(QListView):
                 new_zoom = min(self.current_zoom + self.zoom_step, self.max_zoom)
             else:
                 new_zoom = max(self.current_zoom - self.zoom_step, self.min_zoom)
-            if new_zoom != self.current_zoom:
-                self.current_zoom = new_zoom
-                self._apply_zoom(self.current_zoom)
-                settings.setValue('all_tags_zoom', self.current_zoom)
+            self.set_text_zoom(new_zoom)
             event.accept()
             return
         super().wheelEvent(event)
@@ -435,14 +432,25 @@ class AllTagsList(QListView):
             composition_mode = 'and'
         self.image_list_filter_requested.emit(selected_tag, composition_mode)
 
+    def set_text_zoom(self, percent: int):
+        percent = max(self.min_zoom, min(self.max_zoom, percent))
+        if percent != self.current_zoom:
+            self.current_zoom = percent
+            self.refresh_text_zoom()
+            settings.setValue('all_tags_zoom', percent)
+
+    def refresh_text_zoom(self):
+        self._apply_zoom(self.current_zoom)
+
     def _apply_zoom(self, zoom_percent: int):
         base_font_size = 10
         scaled_font_size = int(base_font_size * zoom_percent / 100)
         font = QFont(self._zoom_base_font)
-        font.setPointSize(max(8, min(32, scaled_font_size)))
+        scale = panel_zoom_scale(self)
+        font.setPointSizeF(max(8, min(32, scaled_font_size)) * scale)
         self.setFont(font)
         set_skin_stylesheet(self, '', 'tag-list', scale=zoom_percent / 100)
-        self.delegate.set_zoom_multiplier(zoom_percent)
+        self.delegate.set_zoom_multiplier(zoom_percent * scale)
         self.doItemsLayout()
         self.viewport().update()
 

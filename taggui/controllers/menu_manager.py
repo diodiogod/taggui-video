@@ -951,7 +951,6 @@ class MenuManager(QObject):
     def _create_view_menu(self, menu_bar):
         """Create View menu."""
         view_menu = menu_bar.addMenu('View')
-        self._create_application_skin_menu(view_menu)
 
         self.toggle_toolbar_action.setCheckable(True)
         self.toggle_main_viewer_action.setCheckable(True)
@@ -1073,6 +1072,8 @@ class MenuManager(QObject):
         view_menu.addAction(self.arrange_floating_windows_masonry_action)
         self.main_window._wall_layout.add_menu(view_menu)
         view_menu.addAction(self.close_all_floating_viewers_action)
+        view_menu.addSeparator()
+        self._create_application_skin_menu(view_menu)
 
         self.auto_captioner_compact_layout_action.triggered.connect(
             lambda checked: checked and self._set_auto_captioner_layout(

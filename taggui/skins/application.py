@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import re
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QPalette
@@ -24,6 +25,58 @@ APPLICATION_SKINS = {
 _SETTINGS_KEY = 'application_skin'
 _APP_PROPERTY = 'tagguiApplicationSkin'
 _PALETTE_PROPERTY = 'tagguiApplicationSkinPalette'
+_ZOOM_DECLARATION = re.compile(
+    r'(\b(?:font-size|(?:min-|max-)?height|padding(?:-[a-z]+)?|spacing)\s*:\s*)([^;{}]+)'
+)
+_LENGTH = re.compile(r'(\d+(?:\.\d+)?)(px|pt)')
+_NATIVE_ZOOM_SELECTORS = {
+    'browser-header': 'QLabel, QComboBox',
+    'browser-filter': 'QLineEdit',
+    'browser-tabs': 'QTabBar',
+    'caption-title': 'QPushButton',
+    'tag-input': 'QLineEdit',
+}
+_NATIVE_DOCK_CONTROLS = (
+    'QLabel', 'QPushButton', 'QToolButton', 'QCheckBox', 'QRadioButton',
+    'QLineEdit', 'QComboBox', 'QAbstractSpinBox', 'QGroupBox', 'QTabBar',
+    'QTreeView', 'QTableView', 'QHeaderView',
+)
+_NATIVE_DOCK_ZOOM = ', '.join((
+    'QDockWidget',
+    *(f'QWidget[skinRole="{role}"] {control}'
+      for role in ('dock-body', 'dock-header', 'browser-footer')
+      for control in _NATIVE_DOCK_CONTROLS),
+))
+
+
+def panel_for_widget(widget):
+    """Resolve the dock within the widget's own window."""
+    while widget is not None:
+        if isinstance(widget, QDockWidget):
+            return widget
+        if widget.isWindow():
+            return None
+        widget = widget.parentWidget()
+    return None
+
+
+def panel_zoom_scale(widget):
+    return getattr(panel_for_widget(widget), '_panel_zoom_scale', 1.0)
+
+
+def _zoom_stylesheet(stylesheet, scale):
+    if scale == 1.0:
+        return stylesheet
+
+    def scale_declaration(match):
+        values = _LENGTH.sub(scale_length, match[2])
+        return match[1] + values
+
+    def scale_length(match):
+        value = float(match[1]) * scale
+        return f'{round(value)}px' if match[2] == 'px' else f'{value:g}pt'
+
+    return _ZOOM_DECLARATION.sub(scale_declaration, stylesheet)
 
 
 def active_application_skin():
@@ -39,21 +92,31 @@ def set_skin_stylesheet(widget, original, surface='panel', *, scale=1.0):
 
 
 def _apply_stylesheet(widget, skin):
-    original, surface, scale = widget._application_skin_style
+    original, surface, skin_scale = widget._application_skin_style
     stylesheet = original
     dock = isinstance(widget, QDockWidget) and widget.property('skinNativeDockTitle') is not None
+    scale = panel_zoom_scale(widget)
     chrome = ''
+    override = ''
+    app = QApplication.instance()
     if skin.stylesheet is not None:
-        app = QApplication.instance()
         palette = app.property(_PALETTE_PROPERTY)
         if not isinstance(palette, QPalette):
             palette = app.palette()
         chrome = skin.stylesheet('dock-chrome', 1.0, palette) if dock else ''
-        override = skin.stylesheet(surface, scale, palette) if surface else ''
-        if chrome or override:
-            # Qt also accepts bare declarations as a widget stylesheet.
-            stylesheet = f'* {{ {original} }}' if original and '{' not in original else original
-            stylesheet = '\n'.join(filter(None, (stylesheet, chrome, override)))
+        override = skin.stylesheet(surface, skin_scale, palette) if surface else ''
+    elif scale != 1.0:
+        selector = _NATIVE_DOCK_ZOOM if dock and not original else _NATIVE_ZOOM_SELECTORS.get(surface)
+        if selector:
+            # After unpolishing Compact, some controls resolve their font from the app.
+            font = app.font()
+            size = f'{font.pointSizeF():g}pt' if font.pointSizeF() > 0 else f'{font.pixelSize()}px'
+            override = f'{selector} {{ font-size: {size}; }}'
+    if chrome or override:
+        # Qt also accepts bare declarations as a widget stylesheet.
+        stylesheet = f'* {{ {original} }}' if original and '{' not in original else original
+        stylesheet = '\n'.join(filter(None, (stylesheet, chrome, override)))
+    stylesheet = _zoom_stylesheet(stylesheet, scale)
     if widget.styleSheet() != stylesheet:
         widget.setStyleSheet(stylesheet)
     if dock and widget.widget() is not None:
@@ -129,7 +192,10 @@ class ApplicationSkinController(QObject):
 
     def _refresh_styles(self):
         QApplication.instance().setProperty(_PALETTE_PROPERTY, self.window.palette())
+        self.refresh_subtree(self.window)
+
+    def refresh_subtree(self, root):
         skin = APPLICATION_SKINS[self.current_id]
-        for widget in self.window.findChildren(QWidget):
+        for widget in (root, *root.findChildren(QWidget)):
             if isValid(widget) and hasattr(widget, '_application_skin_style'):
                 _apply_stylesheet(widget, skin)

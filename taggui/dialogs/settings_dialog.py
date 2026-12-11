@@ -951,8 +951,15 @@ class SettingsDialog(QDialog):
             key='font_size',
             minimum=1, maximum=99)
         font_size_spin_box.valueChanged.connect(self.show_restart_warning)
-        grid_layout.addWidget(font_size_spin_box, 0, 1,
-                              Qt.AlignmentFlag.AlignLeft)
+        font_controls = QHBoxLayout()
+        font_controls.addWidget(font_size_spin_box)
+        panel_zoom = getattr(self.parentWidget(), 'panel_zoom', None)
+        if panel_zoom is not None:
+            reset_zoom = QPushButton('Reset Panel Zoom')
+            reset_zoom.setToolTip('Restore panel, tag text, and pipeline step zoom to 100%.')
+            reset_zoom.clicked.connect(panel_zoom.reset)
+            font_controls.addWidget(reset_zoom)
+        grid_layout.addLayout(font_controls, 0, 1, Qt.AlignmentFlag.AlignLeft)
 
         # File types
         grid_layout.addWidget(QLabel('File types to show in image list'), 1, 0,

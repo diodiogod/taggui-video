@@ -1815,7 +1815,7 @@ class QuickSortPanel(QDockWidget):
             event.type() == QEvent.Type.Wheel
             and event.modifiers() & Qt.KeyboardModifier.ControlModifier
         ):
-            self._adjust_ui_zoom(
+            self.adjust_ui_zoom(
                 event.angleDelta().y() or event.pixelDelta().y()
             )
             event.accept()
@@ -1824,18 +1824,21 @@ class QuickSortPanel(QDockWidget):
 
     def wheelEvent(self, event):
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            self._adjust_ui_zoom(
+            self.adjust_ui_zoom(
                 event.angleDelta().y() or event.pixelDelta().y()
             )
             event.accept()
             return
         super().wheelEvent(event)
 
-    def _adjust_ui_zoom(self, wheel_delta: int):
+    def adjust_ui_zoom(self, wheel_delta: int):
         if not wheel_delta:
             return
         delta = 10 if wheel_delta > 0 else -10
-        next_zoom = max(60, min(160, self._ui_zoom + delta))
+        self.set_ui_zoom(self._ui_zoom + delta)
+
+    def set_ui_zoom(self, percent: int):
+        next_zoom = max(60, min(160, percent))
         if next_zoom == self._ui_zoom:
             return
         self._ui_zoom = next_zoom

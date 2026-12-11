@@ -1,6 +1,8 @@
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor, QPalette
-from PySide6.QtWidgets import QDockWidget, QLineEdit, QMainWindow, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QDockWidget, QLineEdit, QMainWindow, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+)
 
 from qt_test_helpers import APP, dispose_widget
 from skins.application import ApplicationSkinController, set_skin_stylesheet
@@ -69,6 +71,41 @@ def test_live_skin_preserves_latest_original_stylesheet():
         assert button.minimumHeight() == button.maximumHeight() == 16
         assert strip.styleSheet() == original_strip_style
         assert strip.title_label.font().pixelSize() == strip.height() == 8
+    finally:
+        dispose_widget(window)
+        if previous_skin is None:
+            settings.remove('application_skin')
+        else:
+            settings.setValue('application_skin', previous_skin)
+
+
+def test_folder_tree_zoom_updates_after_returning_to_original():
+    previous_skin = settings.value('application_skin')
+    window = QMainWindow()
+    dock = QDockWidget('Folders', window)
+    body = QWidget(dock)
+    tree = QTreeWidget(body)
+    row = QTreeWidgetItem(tree, ['Example folder'])
+    QVBoxLayout(body).addWidget(tree)
+    dock.setWidget(body)
+    window.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, dock)
+    controller = ApplicationSkinController(window, settings)
+    try:
+        window.show()
+        controller.select('compact')
+        dock._panel_zoom_scale = 1.2
+        controller.refresh_subtree(dock)
+        APP.processEvents()
+
+        controller.select('original')
+        APP.processEvents()
+        original_zoomed_height = tree.visualItemRect(row).height()
+        assert original_zoomed_height > 0
+
+        dock._panel_zoom_scale = 1.4
+        controller.refresh_subtree(dock)
+        APP.processEvents()
+        assert tree.visualItemRect(row).height() > original_zoomed_height
     finally:
         dispose_widget(window)
         if previous_skin is None:

@@ -531,9 +531,12 @@ class PipelineStepList(QListWidget):
         if wheel_delta == 0:
             return
         change = self.card_zoom_step if wheel_delta > 0 else -self.card_zoom_step
+        self.set_card_zoom(self.card_zoom + change)
+
+    def set_card_zoom(self, percent: int):
         new_zoom = max(
             self.min_card_zoom,
-            min(self.max_card_zoom, self.card_zoom + change),
+            min(self.max_card_zoom, percent),
         )
         if new_zoom == self.card_zoom:
             return
@@ -1610,9 +1613,12 @@ class PipelineEditor(QDockWidget):
         if wheel_delta == 0:
             return
         change = self.ui_zoom_step if wheel_delta > 0 else -self.ui_zoom_step
+        self.set_ui_zoom(self.ui_zoom + change)
+
+    def set_ui_zoom(self, percent: int):
         new_zoom = max(
             self.min_ui_zoom,
-            min(self.max_ui_zoom, self.ui_zoom + change),
+            min(self.max_ui_zoom, percent),
         )
         if new_zoom == self.ui_zoom:
             return

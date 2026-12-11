@@ -27,6 +27,7 @@ from controllers.quick_tag_controller import QuickTagController
 from controllers.signal_manager import SignalManager
 from controllers.dock_drag import DockDragController
 from controllers.dock_width_ratio import DockWidthRatioController
+from controllers.panel_zoom import PanelZoomController
 from skins.application import ApplicationSkinController, set_skin_stylesheet
 from models.image_list_model import ImageListModel
 from models.image_tag_list_model import ImageTagListModel
@@ -976,6 +977,7 @@ class MainWindow(QMainWindow):
 
         # Create menus
         self.application_skin = ApplicationSkinController(self, settings)
+        self.panel_zoom = PanelZoomController(self, settings)
         self.menu_manager.create_menus()
         self.toolbar_manager.reset_toolbars_layout()
         self._default_window_state = self.saveState()
@@ -1035,6 +1037,7 @@ class MainWindow(QMainWindow):
         self.sync_zoom_follow_mode_button(self.image_viewer)
         self.app.installEventFilter(self)
         self._dock_drag = DockDragController(self, settings)
+        self._dock_drag.floating_drag_finished.connect(self.image_tags_editor.finish_title_bar_drag)
 
         # Context switch manager (secondary browser support)
         self._context_switch_manager = ContextSwitchManager(self)
@@ -9024,6 +9027,7 @@ class MainWindow(QMainWindow):
             self._on_secondary_browser_visibility_changed
         )
         self.application_skin.prepare_dock(self._secondary_browser.dock)
+        self.panel_zoom.register_browser(self._secondary_browser.dock)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self._secondary_browser.dock)
         restoring = bool(getattr(self, '_secondary_browser_restore_in_progress', False))
         if not restoring:

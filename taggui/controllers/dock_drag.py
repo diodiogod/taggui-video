@@ -6,7 +6,7 @@ from weakref import WeakKeyDictionary
 from PySide6.QtCore import (
     QAbstractNativeEventFilter, QCoreApplication, QEasingCurve, QEvent, QLineF,
     QObject, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QSize, QSizeF,
-    Slot, Qt, QTimer, QVariantAnimation,
+    Signal, Slot, Qt, QTimer, QVariantAnimation,
 )
 from PySide6.QtGui import (
     QColor, QCursor, QLinearGradient, QMouseEvent, QMoveEvent, QPainter,
@@ -296,6 +296,8 @@ class _WindowsDockInput(QAbstractNativeEventFilter):
 
 class DockDragController(QObject):
     """Gate Qt's own dock insertion preview on a deliberate pointer dwell."""
+
+    floating_drag_finished = Signal(QDockWidget)
 
     def __init__(self, window, settings):
         super().__init__(window)
@@ -711,6 +713,8 @@ class DockDragController(QObject):
                 # The insertion animation may still be running on release.
                 self._settled_floating[drag.dock] = False
             else:
+                if drag.dock.isFloating():
+                    self.floating_drag_finished.emit(drag.dock)
                 self._settle_floating_size(drag.dock, dragged=drag.position != drag.press)
 
     def cancel(self):
