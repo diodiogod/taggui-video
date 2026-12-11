@@ -1032,7 +1032,7 @@ class MainWindow(QMainWindow):
         )
         self.sync_zoom_follow_mode_button(self.image_viewer)
         self.app.installEventFilter(self)
-        self._dock_drag = DockDragController(self)
+        self._dock_drag = DockDragController(self, settings)
 
         # Context switch manager (secondary browser support)
         self._context_switch_manager = ContextSwitchManager(self)
@@ -1757,6 +1757,13 @@ class MainWindow(QMainWindow):
             handle_raw_mouse(message, self.image_viewer.sticker_controls)
         return super().nativeEvent(event_type, message)
 
+    def restoreState(self, state, version=0):
+        dock_drag = getattr(self, '_dock_drag', None)
+        if dock_drag is None:
+            return super().restoreState(state, version)
+        with dock_drag.restoring_layout():
+            return super().restoreState(state, version)
+
     def closeEvent(self, event: QCloseEvent):
         """Save the window geometry and state before closing."""
         print("[SHUTDOWN] closeEvent triggered")
@@ -1792,6 +1799,7 @@ class MainWindow(QMainWindow):
         # selection model while native widgets are beginning teardown.
         self._save_cached_image_selection_on_close()
 
+        self._dock_drag.flush_floating_sizes()
         settings.sync()
         print("[SHUTDOWN] Settings synced")
         self.shutdown_background_workers()

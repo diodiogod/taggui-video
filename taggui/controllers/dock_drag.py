@@ -1,9 +1,12 @@
 import sys
+from contextlib import contextmanager
 from dataclasses import dataclass
+from weakref import WeakKeyDictionary
 
 from PySide6.QtCore import (
-    QAbstractNativeEventFilter, QCoreApplication, QEvent, QLineF, QObject, QPoint,
-    QPointF, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation,
+    QAbstractNativeEventFilter, QCoreApplication, QEasingCurve, QEvent, QLineF,
+    QObject, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QSize, QSizeF,
+    Slot, Qt, QTimer, QVariantAnimation,
 )
 from PySide6.QtGui import (
     QColor, QCursor, QLinearGradient, QMouseEvent, QMoveEvent, QPainter,
@@ -274,10 +277,12 @@ class _WindowsDockInput(QAbstractNativeEventFilter):
         if event_type != b'windows_generic_MSG':
             return False, 0
         msg = MSG.from_address(int(message))
-        if msg.message == win32con.WM_NCLBUTTONDOWN and msg.wParam == win32con.HTCAPTION:
+        if msg.message == win32con.WM_NCLBUTTONDOWN:
             dock = QWidget.find(msg.hWnd)
             if self.controller.owns(dock) and dock.isFloating():
-                self.controller.native_press(dock)
+                self.controller._stop_floating_resize(dock)
+                if msg.wParam == win32con.HTCAPTION:
+                    self.controller.native_press(dock)
         elif msg.message in (win32con.WM_MOVING, win32con.WM_EXITSIZEMOVE):
             drag = self.controller.drag
             if (drag is not None and drag.native_offset is not None
@@ -292,10 +297,18 @@ class _WindowsDockInput(QAbstractNativeEventFilter):
 class DockDragController(QObject):
     """Gate Qt's own dock insertion preview on a deliberate pointer dwell."""
 
-    def __init__(self, window):
+    def __init__(self, window, settings):
         super().__init__(window)
         self.window = window
+        self._settings = settings
         self.drag: _DockDrag | None = None
+        self._settled_floating = WeakKeyDictionary()
+        self._docked_sizes = WeakKeyDictionary()
+        self._floating_resizes = WeakKeyDictionary()
+        self._restoring_layout = False
+        self._pending_size_writes = {}
+        self._save_sizes = QTimer(self, singleShot=True, interval=250)
+        self._save_sizes.timeout.connect(self.flush_floating_sizes)
         self._guides = None
         self._preview = None
         self._replaying = False
@@ -318,11 +331,122 @@ class DockDragController(QObject):
             )
         # Wayland hands Qt dock drags to the compositor. Cocoa has a separate
         # native move loop. Leave those paths with their platform defaults.
-        if platform != 'cocoa' and not platform.startswith('wayland'):
-            self._app.installEventFilter(self)
+        self._guide_drag_enabled = platform != 'cocoa' and not platform.startswith('wayland')
+        self._app.installEventFilter(self)
+        for dock in window.findChildren(QDockWidget, options=Qt.FindChildOption.FindDirectChildrenOnly):
+            self._watch_floating_size(dock)
 
     def owns(self, dock):
         return isinstance(dock, QDockWidget) and dock.parentWidget() is self.window
+
+    @contextmanager
+    def restoring_layout(self):
+        was_restoring = self._restoring_layout
+        self._restoring_layout = True
+        for dock in tuple(self._floating_resizes):
+            self._stop_floating_resize(dock)
+        try:
+            yield
+        finally:
+            self._restoring_layout = was_restoring
+
+    def _watch_floating_size(self, dock):
+        if dock not in self._settled_floating:
+            self._settled_floating[dock] = dock.isFloating()
+            dock.topLevelChanged.connect(self._floating_changed)
+
+    @Slot(bool)
+    def _floating_changed(self, floating):
+        dock = self.sender()
+        if not self.owns(dock):
+            return
+        if not floating:
+            self._stop_floating_resize(dock)
+        restore_size = floating and dock.isVisible() and not self._restoring_layout
+        self._settled_floating[dock] = floating and not restore_size
+        if restore_size and (self.drag is None or self.drag.dock is not dock):
+            # Qt still has window flags and layout work to finish during the signal.
+            QTimer.singleShot(0, self, lambda: self._settle_floating_size(dock))
+
+    @staticmethod
+    def _floating_size_key(dock):
+        name = dock.objectName()
+        return f'floating_panel_sizes/{name}' if name else None
+
+    @staticmethod
+    def _available_floating_size(dock):
+        screen = dock.screen()
+        if screen is None:
+            return QSize()
+        return screen.availableGeometry().size() - (dock.frameSize() - dock.size())
+
+    def _remember_floating_size(self, dock):
+        if (self._restoring_layout or not dock.isVisible() or not dock.isFloating()
+                or dock.isMaximized() or dock.isMinimized() or dock.isFullScreen()
+                or dock in self._floating_resizes
+                or (self.drag is not None and self.drag.dock is dock)):
+            return
+        key = self._floating_size_key(dock)
+        available = self._available_floating_size(dock)
+        if key and not available.isEmpty() and not dock.size().isEmpty():
+            self._pending_size_writes[key] = QSizeF(
+                dock.width() / available.width(),
+                dock.height() / available.height(),
+            )
+            self._save_sizes.start()
+
+    def flush_floating_sizes(self):
+        self._save_sizes.stop()
+        pending, self._pending_size_writes = self._pending_size_writes, {}
+        for key, size in pending.items():
+            self._settings.setValue(key, size)
+
+    def _settle_floating_size(self, dock, *, dragged=False):
+        if (not isValid(dock) or not self.owns(dock) or not dock.isFloating()
+                or self._settled_floating.get(dock) is not False or self._restoring_layout
+                or (self.drag is not None and self.drag.dock is dock)):
+            return
+        key = self._floating_size_key(dock)
+        proportion = self._pending_size_writes.get(key)
+        if proportion is None and key:
+            proportion = self._settings.value(key)
+        available = self._available_floating_size(dock)
+        if not isinstance(proportion, QSizeF) or not proportion.isValid() or proportion.isEmpty():
+            self._remember_floating_size(dock)
+        elif not available.isEmpty():
+            size = QSize(
+                round(available.width() * min(proportion.width(), 1.0)),
+                round(available.height() * min(proportion.height(), 1.0)),
+            )
+            start = dock.size() if dragged else self._docked_sizes.get(dock, dock.size())
+            self._resize_floating(dock, start.boundedTo(available), size)
+        self._settled_floating[dock] = True
+
+    def _resize_floating(self, dock, start, size):
+        duration = dock.style().styleHint(QStyle.StyleHint.SH_Widget_Animation_Duration, None, dock)
+        if not self.window.isAnimated() or duration <= 0 or start == size:
+            dock.resize(size)
+            return
+        animation = QPropertyAnimation(dock, b'size', dock)
+        animation.setDuration(duration)
+        animation.setEasingCurve(QEasingCurve.Type.InOutQuad)
+        animation.setStartValue(start)
+        animation.setEndValue(size)
+        animation.finished.connect(self._floating_resize_finished)
+        self._floating_resizes[dock] = animation
+        animation.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
+
+    def _stop_floating_resize(self, dock):
+        animation = self._floating_resizes.pop(dock, None)
+        if animation is not None and isValid(animation):
+            animation.stop()
+
+    @Slot()
+    def _floating_resize_finished(self):
+        animation = self.sender()
+        dock = animation.targetObject()
+        if self._floating_resizes.get(dock) is animation:
+            self._floating_resizes.pop(dock)
 
     def _begin(self, dock, position, native_offset=None):
         if not dock.features() & QDockWidget.DockWidgetFeature.DockWidgetMovable:
@@ -400,6 +524,18 @@ class DockDragController(QObject):
         if self._replaying:
             return False
         kind = event.type()
+        if kind in (QEvent.Type.Polish, QEvent.Type.Show, QEvent.Type.Resize) and self.owns(obj):
+            self._watch_floating_size(obj)
+            if not obj.isFloating():
+                self._docked_sizes[obj] = obj.size()
+            elif kind == QEvent.Type.Resize and self._settled_floating[obj]:
+                self._remember_floating_size(obj)
+        elif kind in (QEvent.Type.Hide, QEvent.Type.WindowStateChange,
+                      QEvent.Type.MouseButtonPress, QEvent.Type.NonClientAreaMouseButtonPress):
+            if self.owns(obj):
+                self._stop_floating_resize(obj)
+        if not self._guide_drag_enabled:
+            return False
         drag = self.drag
         if drag is not None and not drag.ending:
             if (kind == QEvent.Type.Show and drag.hovering
@@ -571,6 +707,11 @@ class DockDragController(QObject):
             self._preview.hide()
         if drag is not None and isValid(drag.dock):
             drag.dock.setAllowedAreas(drag.areas)
+            if drag.hovering:
+                # The insertion animation may still be running on release.
+                self._settled_floating[drag.dock] = False
+            else:
+                self._settle_floating_size(drag.dock, dragged=drag.position != drag.press)
 
     def cancel(self):
         drag = self.drag

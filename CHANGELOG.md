@@ -5,6 +5,12 @@ All notable changes to TagGUI Video 1M are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.14] - 2026-12-10
+
+### Changed
+
+- Each panel remembers its floating size across restarts and scales it to the monitor's usable area. Detaching animates to the remembered size when dock animations are enabled. On Windows and Linux/X11, dragging a panel out starts the resize after release.
+
 ## [1.8.13] - 2026-12-10
 
 ### Changed
