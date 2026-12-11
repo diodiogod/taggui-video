@@ -7,7 +7,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QColor, QCursor, QLinearGradient, QMouseEvent, QMoveEvent, QPainter,
-    QPainterPath, QPalette, QPen,
+    QPainterPath, QPen,
 )
 from PySide6.QtWidgets import QApplication, QDockWidget, QRubberBand, QStyle, QWidget
 from shiboken6 import isValid
@@ -23,7 +23,7 @@ DOCK_DWELL_MS = 325
 DOCK_EDGE_ZONE = 14
 DOCK_TAB_ZONE = 48
 _GUIDE_REACH = 64
-_GUIDE_COLOR = QColor(248, 121, 87)
+_DOCK_ACCENT = QColor('#58b7f7')
 
 _MOUSE = Qt.MouseButton.LeftButton
 _NO_AREAS = Qt.DockWidgetArea.NoDockWidgetArea
@@ -112,7 +112,7 @@ class _DockGuides(_DockOverlay):
             self._paint_edge(painter, zone, self._pointer - self.pos())
 
     def _color(self, alpha):
-        color = QColor(_GUIDE_COLOR)
+        color = QColor(_DOCK_ACCENT)
         color.setAlpha(round(alpha * self._strength))
         return color
 
@@ -128,7 +128,7 @@ class _DockGuides(_DockOverlay):
             start, end = QPointF(zone.left(), y), QPointF(zone.right(), y)
             center = QPointF(min(max(pointer.x(), zone.left()), zone.right()), y)
             spread = QPointF(66, 0)
-        for width, alpha in ((7, 36), (3, 86), (1.25, 218)):
+        for width, alpha in ((9, 55), (4, 112), (2, 248)):
             gradient = QLinearGradient(center - spread, center + spread)
             gradient.setColorAt(0.0, self._color(0))
             gradient.setColorAt(0.28, self._color(alpha * 0.35))
@@ -151,11 +151,11 @@ class _DockGuides(_DockOverlay):
         back.lineTo(12, 5)
         back.moveTo(-10, -8)
         back.lineTo(19, -8)
-        painter.setPen(QPen(self._color(102), 1))
+        painter.setPen(QPen(self._color(145), 1))
         painter.drawPath(back)
 
         painter.setBrush(self._color(16))
-        painter.setPen(QPen(self._color(182), 1.25))
+        painter.setPen(QPen(self._color(230), 1.5))
         painter.drawRoundedRect(QRectF(-17, -5, 29, 19), 2, 2)
         painter.drawLine(QLineF(-17, 1, 12, 1))
         painter.drawLine(QLineF(-6, -5, -6, 1))
@@ -164,7 +164,7 @@ class _DockGuides(_DockOverlay):
 class _DockPreview(_DockOverlay):
     def paintEvent(self, event):
         painter = QPainter(self)
-        color = self.palette().color(QPalette.ColorRole.Highlight)
+        color = QColor(_DOCK_ACCENT)
         painter.setPen(QPen(color, 3))
         color.setAlpha(55)
         painter.setBrush(color)
