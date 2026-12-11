@@ -17,6 +17,7 @@ else:
 
 from models.proxy_image_list_model import ProxyImageListModel
 from models.tag_counter_model import TagCounterModel
+from skins.application import set_skin_stylesheet
 from utils.image import Image
 from utils.caption_annotations import (
     caption_attention_counts,
@@ -64,7 +65,7 @@ class TagInputBox(QLineEdit):
         self.caption_mode = 'tags'
 
         self.setPlaceholderText('Add Tag')
-        self.setStyleSheet('padding: 8px;')
+        set_skin_stylesheet(self, 'padding: 8px;', 'tag-input')
         autocomplete_tags = settings.value(
             'autocomplete_tags',
             defaultValue=DEFAULT_SETTINGS['autocomplete_tags'], type=bool)
@@ -484,6 +485,7 @@ class ImageTagsList(QListView):
         self.min_zoom = 50  # Percent
         self.max_zoom = 300  # Percent
         self.zoom_step = 10  # Percent per scroll step
+        self._zoom_base_font = QFont(self.font())
         self.current_zoom = settings.value(
             'tag_list_zoom',
             defaultValue=DEFAULT_SETTINGS.get('tag_list_zoom', 100),
@@ -625,9 +627,10 @@ class ImageTagsList(QListView):
         # Scale font size based on zoom percentage
         base_font_size = 10
         scaled_font_size = int(base_font_size * zoom_percent / 100)
-        font = QFont(self.font())
+        font = QFont(self._zoom_base_font)
         font.setPointSize(max(8, min(32, scaled_font_size)))
         self.setFont(font)
+        set_skin_stylesheet(self, '', 'tag-list', scale=zoom_percent / 100)
 
         # Update delegate's zoom multiplier for row height scaling
         self.delegate.set_zoom_multiplier(zoom_percent)
@@ -726,6 +729,7 @@ class ImageTagsEditor(QDockWidget):
 
         # Create custom title bar with checkbox and standard buttons
         title_widget = QWidget()
+        title_widget.setProperty('skinRole', 'dock-header')
         self._title_widget = title_widget
         title_widget.installEventFilter(self)
         title_layout = QHBoxLayout(title_widget)
@@ -742,6 +746,7 @@ class ImageTagsEditor(QDockWidget):
         self.ideogram_mode_button.setFlat(True)
         self.ideogram_mode_button.hide()
         self.create_ideogram_button = QPushButton('+ ID4')
+        self.create_ideogram_button.setProperty('skinRole', 'dock-aux')
         self.create_ideogram_button.setFlat(True)
         self.create_ideogram_button.hide()
         self.create_ideogram_button.setToolTip('Create an Ideogram 4 JSON caption')
@@ -821,12 +826,14 @@ class ImageTagsEditor(QDockWidget):
 
         # Create float and close buttons
         float_button = QPushButton()
+        float_button.setProperty('skinRole', 'dock-action')
         float_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarNormalButton))
         float_button.setFlat(True)
         float_button.setMaximumSize(16, 16)
         float_button.clicked.connect(lambda: self.setFloating(not self.isFloating()))
 
         close_button = QPushButton()
+        close_button.setProperty('skinRole', 'dock-action')
         close_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarCloseButton))
         close_button.setFlat(True)
         close_button.setMaximumSize(16, 16)
@@ -924,6 +931,7 @@ class ImageTagsEditor(QDockWidget):
         self.caption_stack.addWidget(self.ideogram_json_text_edit)
 
         self.token_count_label = QLabel()
+        self.token_count_label.setProperty('skinRole', 'count')
         # A container widget is required to use a layout with a `QDockWidget`.
         container = QWidget()
         layout = QVBoxLayout(container)
@@ -1513,7 +1521,7 @@ class ImageTagsEditor(QDockWidget):
 
     def _apply_caption_mode_title_style(self):
         if not getattr(self, '_ideogram_available', False):
-            self.tags_mode_button.setStyleSheet("""
+            set_skin_stylesheet(self.tags_mode_button, """
                 QPushButton {
                     padding: 0 2px;
                     border: none;
@@ -1524,9 +1532,9 @@ class ImageTagsEditor(QDockWidget):
                 QPushButton:hover {
                     background: transparent;
                 }
-            """)
+            """, 'caption-title')
             self.tags_mode_button.setCursor(Qt.CursorShape.ArrowCursor)
-            self.ideogram_mode_button.setStyleSheet("")
+            set_skin_stylesheet(self.ideogram_mode_button, '', 'caption-title')
             return
 
         tab_style = """
@@ -1544,8 +1552,8 @@ class ImageTagsEditor(QDockWidget):
                 background: #2d2d2d;
             }
         """
-        self.tags_mode_button.setStyleSheet(tab_style)
-        self.ideogram_mode_button.setStyleSheet(tab_style)
+        set_skin_stylesheet(self.tags_mode_button, tab_style, 'caption-title')
+        set_skin_stylesheet(self.ideogram_mode_button, tab_style, 'caption-title')
         self.tags_mode_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.ideogram_mode_button.setCursor(Qt.CursorShape.PointingHandCursor)
 

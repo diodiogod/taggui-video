@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox,
 
 from models.proxy_tag_counter_model import ProxyTagCounterModel
 from models.tag_counter_model import TagCounterModel
+from skins.application import set_skin_stylesheet
 from utils.big_widgets import TallPushButton
 from utils.enums import AllTagsSortBy, SortOrder
 from utils.settings import settings
@@ -293,6 +294,7 @@ class AllTagsList(QListView):
         self.min_zoom = 50
         self.max_zoom = 300
         self.zoom_step = 10
+        self._zoom_base_font = QFont(self.font())
         self.current_zoom = settings.value(
             'all_tags_zoom',
             defaultValue=100,
@@ -436,9 +438,10 @@ class AllTagsList(QListView):
     def _apply_zoom(self, zoom_percent: int):
         base_font_size = 10
         scaled_font_size = int(base_font_size * zoom_percent / 100)
-        font = QFont(self.font())
+        font = QFont(self._zoom_base_font)
         font.setPointSize(max(8, min(32, scaled_font_size)))
         self.setFont(font)
+        set_skin_stylesheet(self, '', 'tag-list', scale=zoom_percent / 100)
         self.delegate.set_zoom_multiplier(zoom_percent)
         self.doItemsLayout()
         self.viewport().update()
@@ -483,6 +486,7 @@ class AllTagsEditor(QDockWidget):
         self.all_tags_list = AllTagsList(self.proxy_tag_counter_model,
                                          all_tags_editor=self)
         self.tag_count_label = QLabel()
+        self.tag_count_label.setProperty('skinRole', 'count')
         # A container widget is required to use a layout with a `QDockWidget`.
         container = QWidget()
         container.setObjectName('allTagsRoot')
@@ -516,7 +520,8 @@ class AllTagsEditor(QDockWidget):
         self.click_action_combo_box.arrow_icon = QIcon(chevron_path)
         self.sort_by_combo_box.left_icon = QIcon(sort_icon_path)
         self.sort_by_combo_box.arrow_icon = QIcon(chevron_path)
-        container.setStyleSheet(
+        set_skin_stylesheet(
+            container,
             'QWidget#allTagsRoot {'
             '  color: #e0e0e0;'
             '  font-family: "Inter", "Segoe UI", Arial, sans-serif;'
@@ -627,7 +632,8 @@ class AllTagsEditor(QDockWidget):
             '  background: transparent;'
             '  border: none;'
             '  height: 0px;'
-            '}'
+            '}',
+            'all-tags',
         )
 
         self.proxy_tag_counter_model.modelReset.connect(

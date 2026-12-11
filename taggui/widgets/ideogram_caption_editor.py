@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from skins.application import set_skin_stylesheet
 from utils.ideogram_caption import (
     IdeogramCaption,
     IdeogramCaptionError,
@@ -859,7 +860,7 @@ class IdeogramCaptionEditor(QDockWidget):
                 font-size: {max(8, round(12 * scale))}px;
             }}
         """
-        self.setStyleSheet(self._base_style_sheet + scaled_style)
+        set_skin_stylesheet(self, self._base_style_sheet + scaled_style, 'ideogram', scale=scale)
 
     def reload_caption(self):
         if self.current_path is None:

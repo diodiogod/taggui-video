@@ -22,6 +22,7 @@ from pyparsing import (CaselessKeyword, CaselessLiteral, Combine, Group, OpAssoc
 
 from models.proxy_image_list_model import ProxyImageListModel
 from models.image_list_model import natural_sort_key
+from skins.application import set_skin_stylesheet
 from utils.image import Image
 from widgets.review_badge_paint import draw_overlay_chip, draw_review_badge
 from utils.review_marks import (
@@ -469,7 +470,7 @@ class FilterLineEdit(QLineEdit):
     def __init__(self):
         super().__init__()
         self.setPlaceholderText('Filter Images')
-        self.setStyleSheet('padding: 8px;')
+        set_skin_stylesheet(self, 'padding: 8px;', 'tag-input')
         self.setClearButtonEnabled(True)
         optionally_quoted_string = (QuotedString(quote_char='"', esc_char='\\')
                                     | QuotedString(quote_char="'",
@@ -662,22 +663,22 @@ class FilterLineEdit(QLineEdit):
     def parse_filter_text(self) -> list | str | None:
         filter_text = self.text()
         if not filter_text:
-            self.setStyleSheet('padding: 8px;')
+            set_skin_stylesheet(self, 'padding: 8px;', 'tag-input')
             return None
         try:
             filter_ = self.filter_text_parser.parse_string(
                 filter_text, parse_all=True).as_list()[0]
             filter_ = replace_filter_wildcards(filter_)
-            self.setStyleSheet('padding: 8px;')
+            set_skin_stylesheet(self, 'padding: 8px;', 'tag-input')
             return filter_
         except ParseException:
             # Change the background color when the filter text is invalid.
             if self.palette().color(self.backgroundRole()).lightness() < 128:
                 # Dark red for dark mode.
-                self.setStyleSheet('padding: 8px; background-color: #442222;')
+                set_skin_stylesheet(self, 'padding: 8px; background-color: #442222;', 'invalid-filter')
             else:
                 # Light red for light mode.
-                self.setStyleSheet('padding: 8px; background-color: #ffdddd;')
+                set_skin_stylesheet(self, 'padding: 8px; background-color: #ffdddd;', 'invalid-filter')
             return None
 
 

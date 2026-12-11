@@ -12,6 +12,7 @@ from PySide6.QtGui import (QAction, QColor, QContextMenuEvent, QFont,
 from PySide6.QtWidgets import (QApplication, QListWidget, QListWidgetItem,
                                QMenu, QPlainTextEdit, QTextEdit)
 
+from skins.application import set_skin_stylesheet
 from utils.spell_highlighter import SpellHighlighter
 from utils.grammar_checker import GrammarChecker, GrammarCheckMode, GrammarIssue, IssueType
 from utils.settings import settings, DEFAULT_SETTINGS
@@ -83,6 +84,7 @@ class DescriptiveTextEdit(QPlainTextEdit):
         self.min_zoom = 50  # Percent
         self.max_zoom = 300  # Percent
         self.zoom_step = 10  # Percent per scroll step
+        self._zoom_base_font = QFont(self.font())
         self.current_zoom = settings.value(
             'descriptive_mode_zoom',
             defaultValue=DEFAULT_SETTINGS.get('descriptive_mode_zoom', 100),
@@ -606,9 +608,10 @@ class DescriptiveTextEdit(QPlainTextEdit):
         # Scale font size based on zoom percentage
         base_font_size = 10
         scaled_font_size = int(base_font_size * zoom_percent / 100)
-        font = QFont(self.font())
+        font = QFont(self._zoom_base_font)
         font.setPointSize(max(8, min(32, scaled_font_size)))
         self.setFont(font)
+        set_skin_stylesheet(self, '', 'caption-text', scale=zoom_percent / 100)
 
     def cleanup(self):
         """Clean up resources before deletion."""

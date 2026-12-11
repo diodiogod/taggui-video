@@ -1,4 +1,19 @@
-# TagGUI Video Player Skins
+# TagGUI Skins
+
+## Application skins
+
+**View → Application Skin** switches between **Original** and **Compact** live.
+The selection is saved separately from the workspace and the video player skin.
+
+Register additional built-in application skins in `application.py`. Each skin
+supplies stylesheets for dock chrome and any panel surfaces it customizes.
+`compact_application.py` defines the shared typography, colors, and control
+metrics used by Compact. The skin renderer receives the main window's palette
+so dock colors can match the surrounding interface. Panels with local styles call `set_skin_stylesheet`
+when those styles change, including during zoom and layout changes, so Original
+always restores the panel's current baseline style.
+
+## Video player skins
 
 Customize the look and feel of your video player with declarative YAML skins!
 

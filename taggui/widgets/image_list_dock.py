@@ -3,6 +3,7 @@ import time
 
 from widgets.image_list_shared import *  # noqa: F401,F403
 from widgets.image_list_view import ImageListView
+from skins.application import set_skin_stylesheet
 from PySide6.QtWidgets import (
     QApplication,
     QInputDialog,
@@ -598,6 +599,7 @@ class ImageList(QDockWidget):
             QSizePolicy.Policy.Preferred,
         )
         self.sort_combo_box = SortComboBox(key='image_list_sort_by')
+        self.sort_combo_box.setObjectName('imageBrowserSort')
         self.sort_combo_box.addItems(['Default', 'Name', 'Modified', 'Created',
                                      'Review Time', 'Size', 'Type', 'Love / Rate / Bomb', 'Random'])
         self.sort_combo_box.setMinimumWidth(0)
@@ -609,13 +611,16 @@ class ImageList(QDockWidget):
 
         self.media_type_combo_box = MediaTypeTabBar(key='media_type_filter')
         self.media_type_combo_box.addItems(['All', 'Images', 'Videos'])
-        self.media_type_combo_box.setMinimumWidth(168)
         self.media_type_combo_box.setSizePolicy(
             QSizePolicy.Policy.Maximum,
             QSizePolicy.Policy.Fixed,
         )
-        self.media_type_combo_box.setStyleSheet(
+        set_skin_stylesheet(
+            self.media_type_combo_box,
             """
+            QTabBar {
+                min-width: 168px;
+            }
             QTabBar::tab {
                 padding: 5px 12px;
                 margin: 0 1px;
@@ -634,7 +639,8 @@ class ImageList(QDockWidget):
                 background: palette(button);
                 border-color: palette(dark);
             }
-            """
+            """,
+            'browser-tabs',
         )
 
         self.controls_layout.addWidget(self.filter_line_edit, stretch=5)
@@ -733,6 +739,8 @@ class ImageList(QDockWidget):
         status_layout = QHBoxLayout(self.footer_controls_container)
         status_layout.setContentsMargins(5, 2, 5, 2)
         self.image_index_label.setMinimumWidth(84)
+        self.image_index_label.setProperty('skinRole', 'count')
+        self.cache_status_label.setProperty('skinRole', 'count')
         self.image_index_label.setSizePolicy(
             QSizePolicy.Policy.MinimumExpanding,
             QSizePolicy.Policy.Preferred,

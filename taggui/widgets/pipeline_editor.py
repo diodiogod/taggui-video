@@ -56,6 +56,7 @@ from PySide6.QtWidgets import (
 
 from controllers.pipeline_runner import PipelineRunner
 from models.image_batch import ImageBatchItem
+from skins.application import set_skin_stylesheet
 from auto_captioning.models_list import MODELS
 from widgets.auto_markings import MarkingModelComboBox
 from utils.auto_marking_preferences import saved_class_labels_for_model
@@ -967,7 +968,8 @@ class PipelineStepCard(QFrame):
         control_padding_v = max(2, round(5 * scale))
         control_padding_h = max(4, round(7 * scale))
         control_height = max(16, round(22 * scale))
-        self.setStyleSheet(
+        set_skin_stylesheet(
+            self,
             f"""
             QFrame#pipelineStepCard {{
                 background: #171E26;
@@ -1001,7 +1003,9 @@ class PipelineStepCard(QFrame):
             QToolButton:hover {{ color: #FFFFFF; background: #2A3541; border-radius: 4px; }}
             QToolButton:disabled {{ color: #4B5661; background: transparent; }}
             QCheckBox {{ color: #AFC0CC; }}
-            """
+            """,
+            'pipeline-step',
+            scale=scale,
         )
 
     def set_density(self, zoom_percent: int):
@@ -1737,9 +1741,7 @@ class PipelineEditor(QDockWidget):
                 font-size: {max(7, round(9 * scale))}px;
             }}
         """
-        self.widget().setStyleSheet(
-            base_style + scaled_style
-        )
+        set_skin_stylesheet(self.widget(), base_style + scaled_style, 'pipelines', scale=scale)
 
     def _marking_models(self) -> list[str]:
         root = settings.value("marking_models_directory_path", DEFAULT_SETTINGS["marking_models_directory_path"], type=str)

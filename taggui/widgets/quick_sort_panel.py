@@ -6,6 +6,7 @@ from copy import deepcopy
 from pathlib import Path
 from weakref import WeakSet
 
+from skins.application import set_skin_stylesheet
 from utils.latest_task import LatestTask
 from utils.quick_sort_count import count_quick_sort_requests
 
@@ -1888,7 +1889,8 @@ class QuickSortPanel(QDockWidget):
         root_widget = self.widget()
         if root_widget is None:
             return
-        root_widget.setStyleSheet(
+        set_skin_stylesheet(
+            root_widget,
             f"""
             QWidget {{ font-size: {font_size}px; }}
             QWidget#quickSortRoot, QWidget#qt_scrollarea_viewport,
@@ -1947,5 +1949,7 @@ class QuickSortPanel(QDockWidget):
             QPushButton#quickSortRunButton:disabled {{ color: #777777; background: #353535; }}
             QCheckBox {{ color: #E0E0E0; spacing: 6px; }}
             QCheckBox#quickSortQualifierToggle {{ color: #E0E0E0; font-weight: 700; }}
-            """
+            """,
+            'quick-sort',
+            scale=scale,
         )

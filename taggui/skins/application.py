@@ -1,0 +1,130 @@
+"""Live application skins for the window chrome and dock panels."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QPalette
+from PySide6.QtWidgets import QApplication, QDockWidget, QTabBar, QWidget
+from shiboken6 import isValid
+
+from .compact_application import compact_stylesheet
+
+
+@dataclass(frozen=True)
+class ApplicationSkin:
+    name: str
+    stylesheet: Callable[[str, float, QPalette], str] | None = None
+
+
+APPLICATION_SKINS = {
+    'original': ApplicationSkin('Original'),
+    'compact': ApplicationSkin('Compact', compact_stylesheet),
+}
+_SETTINGS_KEY = 'application_skin'
+_APP_PROPERTY = 'tagguiApplicationSkin'
+_PALETTE_PROPERTY = 'tagguiApplicationSkinPalette'
+
+
+def set_skin_stylesheet(widget, original, surface='panel', *, scale=1.0):
+    """Keep a panel's current original style alongside its skin layer."""
+    widget._application_skin_style = (original, surface, scale)
+    app = QApplication.instance()
+    skin_id = app.property(_APP_PROPERTY) if app is not None else None
+    _apply_stylesheet(widget, APPLICATION_SKINS.get(skin_id, APPLICATION_SKINS['original']))
+
+
+def _apply_stylesheet(widget, skin):
+    original, surface, scale = widget._application_skin_style
+    stylesheet = original
+    dock = isinstance(widget, QDockWidget) and widget.property('skinNativeDockTitle') is not None
+    chrome = ''
+    if skin.stylesheet is not None:
+        app = QApplication.instance()
+        palette = app.property(_PALETTE_PROPERTY)
+        if not isinstance(palette, QPalette):
+            palette = app.palette()
+        chrome = skin.stylesheet('dock-chrome', 1.0, palette) if dock else ''
+        override = skin.stylesheet(surface, scale, palette) if surface else ''
+        if chrome or override:
+            # Qt also accepts bare declarations as a widget stylesheet.
+            stylesheet = f'* {{ {original} }}' if original and '{' not in original else original
+            stylesheet = '\n'.join(filter(None, (stylesheet, chrome, override)))
+    if widget.styleSheet() != stylesheet:
+        widget.setStyleSheet(stylesheet)
+    if dock and widget.widget() is not None:
+        body = widget.widget()
+        styled = bool(chrome) or body._original_skin_background
+        body.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, styled)
+        body.update()
+
+
+class ApplicationSkinController(QObject):
+    changed = Signal(str)
+
+    def __init__(self, window, settings):
+        super().__init__(window)
+        self.window = window
+        self.settings = settings
+        self.current_id = None
+        settings.change.connect(self._setting_changed)
+        for dock in window.findChildren(QDockWidget, options=Qt.FindChildOption.FindDirectChildrenOnly):
+            self.prepare_dock(dock)
+        for tabs in window.findChildren(QTabBar, options=Qt.FindChildOption.FindDirectChildrenOnly):
+            self._prepare_dock_tabs(tabs)
+        window.installEventFilter(self)
+        self._apply(settings.value(_SETTINGS_KEY, 'original', type=str))
+
+    def prepare_dock(self, dock):
+        """Apply chrome on the dock itself so Qt leaves the menu and toolbars alone."""
+        dock.setProperty('skinNativeDockTitle', dock.titleBarWidget() is None)
+        body = dock.widget()
+        if body is not None:
+            body.setProperty('skinRole', 'dock-body')
+            body._original_skin_background = body.testAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        if not hasattr(dock, '_application_skin_style'):
+            dock._application_skin_style = (dock.styleSheet(), None, 1.0)
+        if self.current_id is not None:
+            _apply_stylesheet(dock, APPLICATION_SKINS[self.current_id])
+
+    @staticmethod
+    def _prepare_dock_tabs(tabs):
+        if not hasattr(tabs, '_application_skin_style'):
+            set_skin_stylesheet(tabs, tabs.styleSheet(), 'dock-tabs')
+
+    def eventFilter(self, obj, event):
+        if obj is self.window:
+            if event.type() == QEvent.Type.ChildPolished:
+                child = event.child()
+                if isinstance(child, QTabBar):
+                    self._prepare_dock_tabs(child)
+            elif event.type() == QEvent.Type.PaletteChange and self.current_id not in (None, 'original'):
+                QTimer.singleShot(0, self, self._refresh_styles)
+        return False
+
+    @Slot(str)
+    def select(self, skin_id):
+        if skin_id in APPLICATION_SKINS and skin_id != self.current_id:
+            self.settings.setValue(_SETTINGS_KEY, skin_id)
+
+    @Slot(str, object)
+    def _setting_changed(self, key, value):
+        if key == _SETTINGS_KEY:
+            self._apply(value)
+
+    def _apply(self, skin_id):
+        if not isinstance(skin_id, str) or skin_id not in APPLICATION_SKINS:
+            skin_id = 'original'
+        if skin_id == self.current_id:
+            return
+        self.current_id = skin_id
+        QApplication.instance().setProperty(_APP_PROPERTY, skin_id)
+        self._refresh_styles()
+        self.changed.emit(skin_id)
+
+    def _refresh_styles(self):
+        QApplication.instance().setProperty(_PALETTE_PROPERTY, self.window.palette())
+        skin = APPLICATION_SKINS[self.current_id]
+        for widget in self.window.findChildren(QWidget):
+            if isValid(widget) and hasattr(widget, '_application_skin_style'):
+                _apply_stylesheet(widget, skin)

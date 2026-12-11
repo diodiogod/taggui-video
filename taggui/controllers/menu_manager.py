@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QKeySequence, QPalette
+from skins.application import APPLICATION_SKINS
 from PySide6.QtCore import QObject, QEvent, QSize, QTimer, QUrl, Qt, Signal, Slot
 
 from utils.settings import (
@@ -930,9 +931,27 @@ class MenuManager(QObject):
             self.main_window.purge_all_tags)
         edit_menu.addAction(purge_all_tags_action)
 
+    def _create_application_skin_menu(self, view_menu):
+        menu = view_menu.addMenu('Application Skin')
+        controller = self.main_window.application_skin
+        group = QActionGroup(menu)
+        for skin_id, skin in APPLICATION_SKINS.items():
+            action = menu.addAction(skin.name)
+            action.setCheckable(True)
+            action.setChecked(skin_id == controller.current_id)
+            action.setData(skin_id)
+            group.addAction(action)
+        group.triggered.connect(lambda action: controller.select(action.data()))
+        def update_checked_skin(skin_id):
+            for action in group.actions():
+                action.setChecked(action.data() == skin_id)
+
+        controller.changed.connect(update_checked_skin)
+
     def _create_view_menu(self, menu_bar):
         """Create View menu."""
         view_menu = menu_bar.addMenu('View')
+        self._create_application_skin_menu(view_menu)
 
         self.toggle_toolbar_action.setCheckable(True)
         self.toggle_main_viewer_action.setCheckable(True)

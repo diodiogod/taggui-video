@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from widgets.quick_sort_panel import QuickSortKeyButton
+from skins.application import set_skin_stylesheet
 
 from utils.quick_tag import (
     QuickTagMapping,
@@ -176,6 +177,7 @@ class QuickTagPanel(QDockWidget):
 
     def _build_title_bar(self):
         title_widget = QWidget()
+        title_widget.setProperty('skinRole', 'dock-header')
         self._title_widget = title_widget
         title_layout = QHBoxLayout(title_widget)
         title_layout.setContentsMargins(6, 2, 6, 2)
@@ -374,7 +376,7 @@ class QuickTagPanel(QDockWidget):
         self.start_button.clicked.connect(self.start_quick_tag)
 
     def _apply_style(self):
-        self.setStyleSheet("""
+        set_skin_stylesheet(self, """
             QWidget { font-size: 11px; }
             QWidget#quickTagRoot, QTableWidget { background: #303030; }
             QLabel#quickTagSectionTitle { color: #E0E0E0; font-weight: 700; }
@@ -415,7 +417,7 @@ class QuickTagPanel(QDockWidget):
             QPushButton#quickSortRunButton { color: #FFFFFF; background: #3B82F6; border: 0; border-radius: 6px; padding: 9px 12px; font-weight: 900; }
             QPushButton#quickSortRunButton:hover { background: #4F8EF7; }
             QPushButton#quickSortRunButton:disabled { color: #777777; background: #353535; }
-        """)
+        """, 'quick-tags')
 
     def bind_controller(self, controller):
         self.controller = controller

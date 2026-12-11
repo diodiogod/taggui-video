@@ -20,6 +20,7 @@ from utils.auto_marking_preferences import (
     save_saved_class_values,
 )
 from models.image_list_model import ImageListModel
+from skins.application import set_skin_stylesheet
 from utils.utils import pluralize
 from utils.big_widgets import TallPushButton
 from utils.settings import settings, DEFAULT_SETTINGS
@@ -1154,9 +1155,7 @@ class AutoMarkings(QDockWidget):
                 font-size: {max(8, round(11 * scale))}px;
             }}
         """
-        self.widget().setStyleSheet(
-            base_style + scaled_style
-        )
+        set_skin_stylesheet(self.widget(), base_style + scaled_style, 'markings', scale=scale)
 
     @Slot(bool)
     def _on_model_selection_changed(self, has_model_text: bool):

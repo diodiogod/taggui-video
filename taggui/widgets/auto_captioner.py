@@ -36,6 +36,7 @@ from auto_captioning.models_list import (
 )
 from models.image_batch import ImageBatchItem
 from models.image_list_model import ImageListModel
+from skins.application import set_skin_stylesheet
 from utils.big_widgets import TallPushButton
 from utils.prompt_history import get_prompt_history
 from utils.field_history import get_field_history
@@ -2183,8 +2184,8 @@ class AutoCaptioner(QDockWidget):
 
     def _apply_layout_style(self, root_page: QWidget, layout_mode: str):
         if layout_mode != AUTO_CAPTIONER_LAYOUT_MODE_COMPACT:
-            self.mode_container.setStyleSheet('')
-            root_page.setStyleSheet('')
+            set_skin_stylesheet(self.mode_container, '', 'captioner-container')
+            set_skin_stylesheet(root_page, '', 'captioner-classic')
             return
 
         assets_dir = (Path(__file__).resolve().parent.parent
@@ -2193,12 +2194,15 @@ class AutoCaptioner(QDockWidget):
         spin_up_arrow_path = (assets_dir / 'chevron-up-small.svg').as_posix()
         spin_down_arrow_path = (assets_dir / 'chevron-down-small.svg').as_posix()
 
-        self.mode_container.setStyleSheet(
+        set_skin_stylesheet(
+            self.mode_container,
             'QWidget { background: #2b2b2b; }'
             'QScrollArea { border: none; background: transparent; }'
-            'QScrollArea > QWidget > QWidget { background: transparent; }'
+            'QScrollArea > QWidget > QWidget { background: transparent; }',
+            'captioner-container',
         )
-        root_page.setStyleSheet(
+        set_skin_stylesheet(
+            root_page,
             'QWidget#autoCaptionerRootPage {'
             '  background: #2b2b2b;'
             '  color: #f3f4f6;'
@@ -2414,7 +2418,8 @@ class AutoCaptioner(QDockWidget):
             'QCheckBox::indicator:checked {'
             '  background: #3b82f6;'
             '  border-color: #3b82f6;'
-            '}'
+            '}',
+            'captioner',
         )
 
     @Slot()

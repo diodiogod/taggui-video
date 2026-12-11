@@ -27,6 +27,7 @@ from controllers.quick_tag_controller import QuickTagController
 from controllers.signal_manager import SignalManager
 from controllers.dock_drag import DockDragController
 from controllers.dock_width_ratio import DockWidthRatioController
+from skins.application import ApplicationSkinController, set_skin_stylesheet
 from models.image_list_model import ImageListModel
 from models.image_tag_list_model import ImageTagListModel
 from models.proxy_image_list_model import ProxyImageListModel
@@ -974,6 +975,7 @@ class MainWindow(QMainWindow):
         self.auto_captioner.start_cancel_button.setDisabled(True)
 
         # Create menus
+        self.application_skin = ApplicationSkinController(self, settings)
         self.menu_manager.create_menus()
         self.toolbar_manager.reset_toolbars_layout()
         self._default_window_state = self.saveState()
@@ -9021,6 +9023,7 @@ class MainWindow(QMainWindow):
         self._secondary_browser.dock.visibilityChanged.connect(
             self._on_secondary_browser_visibility_changed
         )
+        self.application_skin.prepare_dock(self._secondary_browser.dock)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self._secondary_browser.dock)
         restoring = bool(getattr(self, '_secondary_browser_restore_in_progress', False))
         if not restoring:
@@ -10231,7 +10234,7 @@ class MainWindow(QMainWindow):
         self._filter_delay = 250  # Reset to initial delay
 
         # Reset visual feedback
-        self.image_list.filter_line_edit.setStyleSheet("")
+        set_skin_stylesheet(self.image_list.filter_line_edit, '', 'tag-input')
 
         self.delayed_filter(restore_saved_index=False)
 
