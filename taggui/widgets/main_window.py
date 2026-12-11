@@ -25,6 +25,7 @@ from controllers.menu_manager import MenuManager
 from controllers.quick_sort_controller import QuickSortController
 from controllers.quick_tag_controller import QuickTagController
 from controllers.signal_manager import SignalManager
+from controllers.dock_drag import DockDragController
 from controllers.dock_width_ratio import DockWidthRatioController
 from models.image_list_model import ImageListModel
 from models.image_tag_list_model import ImageTagListModel
@@ -1031,6 +1032,7 @@ class MainWindow(QMainWindow):
         )
         self.sync_zoom_follow_mode_button(self.image_viewer)
         self.app.installEventFilter(self)
+        self._dock_drag = DockDragController(self)
 
         # Context switch manager (secondary browser support)
         self._context_switch_manager = ContextSwitchManager(self)
@@ -1773,6 +1775,7 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
         self._main_window_closing = True
+        self._dock_drag.cancel()
         self.is_running = False
         self._wall_layout.close()
         self._arm_shutdown_failsafe()

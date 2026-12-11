@@ -1,0 +1,495 @@
+import sys
+from dataclasses import dataclass
+
+from PySide6.QtCore import (
+    QAbstractNativeEventFilter, QCoreApplication, QEvent, QLineF, QObject, QPoint,
+    QPointF, QRect, QRectF, QSize, Qt, QTimer,
+)
+from PySide6.QtGui import (
+    QColor, QCursor, QLinearGradient, QMouseEvent, QMoveEvent, QPainter,
+    QPainterPath, QPalette, QPen,
+)
+from PySide6.QtWidgets import QApplication, QDockWidget, QRubberBand, QStyle, QWidget
+from shiboken6 import isValid
+
+if sys.platform == 'win32':
+    from ctypes.wintypes import MSG
+
+    import win32api
+    import win32con
+
+
+DOCK_DWELL_MS = 325
+DOCK_EDGE_ZONE = 14
+DOCK_TAB_ZONE = 48
+_GUIDE_REACH = 64
+_GUIDE_COLOR = QColor(248, 121, 87)
+
+_MOUSE = Qt.MouseButton.LeftButton
+_NO_AREAS = Qt.DockWidgetArea.NoDockWidgetArea
+_NO_MODIFIERS = Qt.KeyboardModifier.NoModifier
+_SIDES = (
+    Qt.DockWidgetArea.LeftDockWidgetArea,
+    Qt.DockWidgetArea.RightDockWidgetArea,
+    Qt.DockWidgetArea.TopDockWidgetArea,
+    Qt.DockWidgetArea.BottomDockWidgetArea,
+)
+
+
+@dataclass(frozen=True)
+class _DockTarget:
+    zone: QRect
+    side: Qt.DockWidgetArea | None = None
+
+    def distance_squared(self, point):
+        dx = max(self.zone.left() - point.x(), point.x() - self.zone.right(), 0)
+        dy = max(self.zone.top() - point.y(), point.y() - self.zone.bottom(), 0)
+        return dx * dx + dy * dy
+
+
+def _edge_targets(rect, allowed):
+    width = min(DOCK_EDGE_ZONE, rect.width())
+    height = min(DOCK_EDGE_ZONE, rect.height())
+    zones = (
+        QRect(rect.left(), rect.top(), width, rect.height()),
+        QRect(rect.right() - width + 1, rect.top(), width, rect.height()),
+        QRect(rect.left(), rect.top(), rect.width(), height),
+        QRect(rect.left(), rect.bottom() - height + 1, rect.width(), height),
+    )
+    return [_DockTarget(zone, side) for side, zone in zip(_SIDES, zones)
+            if allowed & side and zone.isValid()]
+
+
+@dataclass
+class _DockDrag:
+    dock: QDockWidget
+    press: QPoint
+    position: QPoint
+    areas: Qt.DockWidgetArea
+    native_offset: QPoint | None
+    hovering: bool = False
+    ending: bool = False
+
+
+class _DockOverlay(QWidget):
+    def __init__(self, window):
+        super().__init__(window, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+                         | Qt.WindowType.WindowStaysOnTopHint
+                         | Qt.WindowType.WindowTransparentForInput
+                         | Qt.WindowType.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+
+class _DockGuides(_DockOverlay):
+    def __init__(self, window):
+        super().__init__(window)
+        self._target = None
+        self._pointer = QPoint()
+        self._strength = 0.0
+
+    def show_target(self, workspace, target, pointer, strength):
+        if (target, pointer, strength) != (self._target, self._pointer, self._strength):
+            self._target = target
+            self._pointer = pointer
+            self._strength = strength
+            self.update()
+        if self.geometry() != workspace:
+            self.setGeometry(workspace)
+        if self.isHidden():
+            self.show()
+            self.raise_()
+
+    def paintEvent(self, event):
+        if self._target is None:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        zone = self._target.zone.translated(-self.pos())
+        if self._target.side is None:
+            self._paint_tabs(painter, zone)
+        else:
+            self._paint_edge(painter, zone, self._pointer - self.pos())
+
+    def _color(self, alpha):
+        color = QColor(_GUIDE_COLOR)
+        color.setAlpha(round(alpha * self._strength))
+        return color
+
+    def _paint_edge(self, painter, zone, pointer):
+        side = self._target.side
+        if side in (Qt.DockWidgetArea.LeftDockWidgetArea, Qt.DockWidgetArea.RightDockWidgetArea):
+            x = zone.left() + 1 if side == Qt.DockWidgetArea.LeftDockWidgetArea else zone.right() - 1
+            start, end = QPointF(x, zone.top()), QPointF(x, zone.bottom())
+            center = QPointF(x, min(max(pointer.y(), zone.top()), zone.bottom()))
+            spread = QPointF(0, 66)
+        else:
+            y = zone.top() + 1 if side == Qt.DockWidgetArea.TopDockWidgetArea else zone.bottom() - 1
+            start, end = QPointF(zone.left(), y), QPointF(zone.right(), y)
+            center = QPointF(min(max(pointer.x(), zone.left()), zone.right()), y)
+            spread = QPointF(66, 0)
+        for width, alpha in ((7, 36), (3, 86), (1.25, 218)):
+            gradient = QLinearGradient(center - spread, center + spread)
+            gradient.setColorAt(0.0, self._color(0))
+            gradient.setColorAt(0.28, self._color(alpha * 0.35))
+            gradient.setColorAt(0.5, self._color(alpha))
+            gradient.setColorAt(0.72, self._color(alpha * 0.35))
+            gradient.setColorAt(1.0, self._color(0))
+            painter.setPen(QPen(gradient, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+            painter.drawLine(QLineF(start, end))
+
+    def _paint_tabs(self, painter, zone):
+        painter.translate(zone.center())
+        painter.scale(min(1.0, zone.width() / 40), min(1.0, zone.height() / 36))
+        back = QPainterPath(QPointF(-10, -5))
+        back.lineTo(-10, -12)
+        back.quadTo(-10, -14, -8, -14)
+        back.lineTo(17, -14)
+        back.quadTo(19, -14, 19, -12)
+        back.lineTo(19, 3)
+        back.quadTo(19, 5, 17, 5)
+        back.lineTo(12, 5)
+        back.moveTo(-10, -8)
+        back.lineTo(19, -8)
+        painter.setPen(QPen(self._color(102), 1))
+        painter.drawPath(back)
+
+        painter.setBrush(self._color(16))
+        painter.setPen(QPen(self._color(182), 1.25))
+        painter.drawRoundedRect(QRectF(-17, -5, 29, 19), 2, 2)
+        painter.drawLine(QLineF(-17, 1, 12, 1))
+        painter.drawLine(QLineF(-6, -5, -6, 1))
+
+
+class _DockPreview(_DockOverlay):
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        color = self.palette().color(QPalette.ColorRole.Highlight)
+        painter.setPen(QPen(color, 3))
+        color.setAlpha(55)
+        painter.setBrush(color)
+        painter.drawRect(self.rect().adjusted(2, 2, -3, -3))
+
+
+class _WindowsDockInput(QAbstractNativeEventFilter):
+    def __init__(self, controller):
+        super().__init__()
+        self.controller = controller
+
+    @staticmethod
+    def button_held():
+        key = win32con.VK_LBUTTON
+        if win32api.GetSystemMetrics(win32con.SM_SWAPBUTTON):
+            key = win32con.VK_RBUTTON
+        return bool(win32api.GetAsyncKeyState(key) & 0x8000)
+
+    def nativeEventFilter(self, event_type, message):
+        if event_type != b'windows_generic_MSG':
+            return False, 0
+        msg = MSG.from_address(int(message))
+        if msg.message == win32con.WM_NCLBUTTONDOWN and msg.wParam == win32con.HTCAPTION:
+            dock = QWidget.find(msg.hWnd)
+            if self.controller.owns(dock) and dock.isFloating():
+                self.controller.native_press(dock)
+        elif msg.message in (win32con.WM_MOVING, win32con.WM_EXITSIZEMOVE):
+            drag = self.controller.drag
+            if (drag is not None and drag.native_offset is not None
+                    and isValid(drag.dock) and msg.hWnd == drag.dock.effectiveWinId()):
+                if msg.message == win32con.WM_MOVING:
+                    self.controller.pointer_moved(QCursor.pos())
+                else:
+                    self.controller.native_release(cancel=self.button_held())
+        return False, 0
+
+
+class DockDragController(QObject):
+    """Gate Qt's own dock insertion preview on a deliberate pointer dwell."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self.drag: _DockDrag | None = None
+        self._guides = None
+        self._preview = None
+        self._replaying = False
+        self._guide_update = QTimer(self, singleShot=True, interval=16)
+        self._guide_update.timeout.connect(self._show_guides)
+        self._dwell = QTimer(self, singleShot=True, interval=DOCK_DWELL_MS)
+        self._dwell.setTimerType(Qt.TimerType.PreciseTimer)
+        self._dwell.timeout.connect(self._show_preview)
+        self._native_poll = QTimer(self, interval=16)
+        self._native_poll.timeout.connect(self._poll_native_pointer)
+        self._app = QApplication.instance()
+        self._windows = None
+        platform = self._app.platformName()
+        if sys.platform == 'win32' and platform == 'windows':
+            self._windows = _WindowsDockInput(self)
+            self._app.installNativeEventFilter(self._windows)
+            self.destroyed.connect(
+                lambda _obj=None, app=self._app, native=self._windows:
+                    app.removeNativeEventFilter(native)
+            )
+        # Wayland hands Qt dock drags to the compositor. Cocoa has a separate
+        # native move loop. Leave those paths with their platform defaults.
+        if platform != 'cocoa' and not platform.startswith('wayland'):
+            self._app.installEventFilter(self)
+
+    def owns(self, dock):
+        return isinstance(dock, QDockWidget) and dock.parentWidget() is self.window
+
+    def _begin(self, dock, position, native_offset=None):
+        if not dock.features() & QDockWidget.DockWidgetFeature.DockWidgetMovable:
+            return False
+        if self.drag is not None:
+            self.cancel()
+        self.drag = _DockDrag(dock, position, position, dock.allowedAreas(), native_offset)
+        dock.setAllowedAreas(_NO_AREAS)
+        return True
+
+    def _send(self, dock, event):
+        self._replaying = True
+        try:
+            QCoreApplication.sendEvent(dock, event)
+        finally:
+            self._replaying = False
+
+    def native_press(self, dock):
+        # Windows can move the frame before Qt delivers its queued caption
+        # press. Start Qt's dock drag while the actual press is still in it.
+        pos = QCursor.pos()
+        offset = dock.mapFromGlobal(pos)
+        if self._begin(dock, pos, offset):
+            self._send(dock, QMouseEvent(
+                QEvent.Type.NonClientAreaMouseButtonPress, QPointF(offset),
+                QPointF(pos), _MOUSE, _MOUSE, _NO_MODIFIERS,
+            ))
+            self._native_poll.start()
+
+    def _poll_native_pointer(self):
+        if self._windows.button_held():
+            self.pointer_moved(QCursor.pos())
+        else:
+            self.native_release()
+
+    def native_release(self, *, cancel=False):
+        if self.drag is None or self.drag.ending:
+            return
+        drag = self._end_input(QCursor.pos(), cancel=cancel)
+        self._native_poll.stop()
+        # Let the OS finish the move and Qt finish processing its native
+        # message before Qt changes the dock's window flags on insertion.
+        QTimer.singleShot(0, self, lambda: self._finish_native(drag))
+
+    def _finish_native(self, drag):
+        if self.drag is not drag:
+            return
+        if isValid(drag.dock):
+            self._send(drag.dock, QMouseEvent(
+                QEvent.Type.NonClientAreaMouseMove, QPointF(drag.native_offset),
+                QPointF(drag.position), Qt.MouseButton.NoButton,
+                Qt.MouseButton.NoButton, _NO_MODIFIERS,
+            ))
+        self._finish()
+
+    def _client_title(self, dock, pos):
+        title = dock.titleBarWidget()
+        if title is not None:
+            return title.geometry().contains(pos)
+        if dock.isFloating() and not dock.windowFlags() & Qt.WindowType.FramelessWindowHint:
+            return False
+        content = dock.widget()
+        if content is None or not dock.rect().contains(pos):
+            return False
+        border = 0
+        if dock.isFloating():
+            border = dock.style().pixelMetric(QStyle.PixelMetric.PM_DockWidgetFrameWidth, None, dock)
+        if dock.features() & QDockWidget.DockWidgetFeature.DockWidgetVerticalTitleBar:
+            return QRect(border, border, content.geometry().left() - border,
+                         dock.height() - 2 * border).contains(pos)
+        return QRect(border, border, dock.width() - 2 * border,
+                     content.geometry().top() - border).contains(pos)
+
+    def eventFilter(self, obj, event):
+        if self._replaying:
+            return False
+        kind = event.type()
+        drag = self.drag
+        if drag is not None and not drag.ending:
+            if (kind == QEvent.Type.Show and drag.hovering
+                    and isinstance(obj, QRubberBand) and obj.parentWidget() is self.window
+                    and obj.objectName() == 'qt_rubberband'):
+                # Qt only shows its insertion indicator after the surrounding
+                # docks finish animating into the proposed layout.
+                self._sync_preview(obj)
+            elif (kind in (QEvent.Type.Resize, QEvent.Type.Move) and not drag.hovering
+                  and self._guides is not None and self._guides.isVisible()
+                  and (obj is self.window or (obj is not drag.dock and self.owns(obj)))):
+                self._queue_guides()
+        if drag is not None and kind == QEvent.Type.ApplicationDeactivate:
+            self.cancel()
+        elif drag is not None and kind == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+            self.cancel()
+        elif kind == QEvent.Type.MouseButtonPress and self.owns(obj):
+            if event.button() == _MOUSE and self._client_title(obj, event.position().toPoint()):
+                self._begin(obj, event.globalPosition().toPoint())
+        elif drag is not None and obj is drag.dock:
+            if kind == QEvent.Type.NonClientAreaMouseButtonPress and drag.native_offset is not None:
+                return True  # The synchronous Windows caption press was already delivered.
+            if kind == QEvent.Type.MouseMove and drag.native_offset is None:
+                if event.buttons() & _MOUSE:
+                    self.pointer_moved(event.globalPosition().toPoint())
+            elif kind == QEvent.Type.MouseButtonRelease and drag.native_offset is None:
+                if event.button() == _MOUSE:
+                    self._end_input(event.globalPosition().toPoint())
+                    QTimer.singleShot(0, self, lambda: self._finish() if self.drag is drag else None)
+            elif kind == QEvent.Type.NonClientAreaMouseMove and drag.native_offset is not None:
+                if not event.buttons() & _MOUSE:
+                    self.native_release()
+                return True  # Only the move loop's end may finish the native drag.
+        return False
+
+    def pointer_moved(self, pos):
+        drag = self.drag
+        if drag is None or drag.ending or drag.position == pos:
+            return
+        drag.position = pos
+        self._clear_preview()
+        if ((pos - drag.press).manhattanLength() >= QApplication.startDragDistance()
+                or drag.native_offset is not None):
+            self._queue_guides()
+            self._dwell.start()
+
+    def _queue_guides(self):
+        if not self._guide_update.isActive():
+            self._guide_update.start()
+
+    def _dock_targets(self, drag):
+        window = self.window
+        if not window.isVisible() or window.isMinimized() or self._app.activeModalWidget():
+            return QRect(), []
+        central = window.centralWidget()
+        workspace = central.geometry() if central is not None and central.isVisible() else QRect()
+        origin = window.mapToGlobal(QPoint())
+        targets = []
+        occupied = _NO_AREAS
+        for dock in window.findChildren(QDockWidget, options=Qt.FindChildOption.FindDirectChildrenOnly):
+            if dock is drag.dock or dock.isFloating() or not dock.isVisible():
+                continue
+            rect = dock.geometry().intersected(window.rect())
+            if not rect.isValid():
+                continue
+            area = window.dockWidgetArea(dock)
+            occupied |= area
+            workspace = workspace.united(rect)
+            if not drag.areas & area:
+                continue
+            rect.translate(origin)
+            targets.extend(_edge_targets(rect, Qt.DockWidgetArea.AllDockWidgetAreas))
+            tab_zone = QRect(QPoint(), rect.size().boundedTo(QSize(DOCK_TAB_ZONE, DOCK_TAB_ZONE)))
+            tab_zone.moveCenter(rect.center())
+            targets.append(_DockTarget(tab_zone))
+        workspace.translate(origin)
+        return workspace, targets + _edge_targets(workspace, drag.areas & ~occupied)
+
+    def _show_guides(self):
+        drag = self.drag
+        if drag is None or drag.ending or drag.hovering or not isValid(drag.dock) or not drag.dock.isFloating():
+            return
+        workspace, targets = self._dock_targets(drag)
+        target = min(targets, key=lambda slot: slot.distance_squared(drag.position), default=None)
+        distance = target.distance_squared(drag.position) ** .5 if target is not None else _GUIDE_REACH
+        if distance >= _GUIDE_REACH:
+            if self._guides is not None:
+                self._guides.hide()
+            return
+        if self._guides is None:
+            self._guides = _DockGuides(self.window)
+        strength = 1 - distance / _GUIDE_REACH
+        self._guides.show_target(workspace, target, drag.position, strength)
+
+    def _update_qt_hover(self, drag):
+        dock = drag.dock
+        if drag.native_offset is not None:
+            # QDockWidget's native drag maps the move position plus the press
+            # offset back to the global pointer before hit-testing the layout.
+            pos = drag.position - drag.native_offset
+            event = QMoveEvent(pos, pos)
+        else:
+            event = QMouseEvent(
+                QEvent.Type.MouseMove, QPointF(dock.mapFromGlobal(drag.position)),
+                QPointF(drag.position), Qt.MouseButton.NoButton, _MOUSE, _NO_MODIFIERS,
+            )
+        self._send(dock, event)
+
+    def _show_preview(self):
+        drag = self.drag
+        if drag is None or not isValid(drag.dock) or not drag.dock.isFloating():
+            return
+        pressed = (self._windows.button_held() if self._windows is not None
+                   else bool(self._app.mouseButtons() & _MOUSE))
+        if not pressed:
+            return
+        pos = QCursor.pos()
+        if drag.position != pos:
+            self.pointer_moved(pos)
+            return
+        _workspace, targets = self._dock_targets(drag)
+        if not any(target.zone.contains(pos) for target in targets):
+            return
+        drag.dock.setAllowedAreas(drag.areas)
+        drag.hovering = True
+        self._update_qt_hover(drag)
+        indicator = self.window.findChild(QRubberBand, 'qt_rubberband')
+        if indicator is not None and indicator.isVisible():
+            self._sync_preview(indicator)
+
+    def _sync_preview(self, indicator):
+        # Keep the exact Qt insertion rectangle visible over the dragged panel.
+        if self._preview is None:
+            self._preview = _DockPreview(self.window)
+        if self._guides is not None:
+            self._guides.hide()
+        self._preview.setGeometry(QRect(indicator.mapToGlobal(QPoint()), indicator.size()))
+        self._preview.show()
+        self._preview.raise_()
+
+    def _clear_preview(self):
+        drag = self.drag
+        if self._preview is not None:
+            self._preview.hide()
+        if drag.hovering and isValid(drag.dock):
+            drag.hovering = False
+            drag.dock.setAllowedAreas(_NO_AREAS)
+            self._update_qt_hover(drag)
+
+    def _end_input(self, pos, *, cancel=False):
+        drag = self.drag
+        drag.ending = True
+        self._dwell.stop()
+        self._guide_update.stop()
+        if self._guides is not None:
+            self._guides.hide()
+        if cancel or drag.position != pos or self._preview is None or self._preview.isHidden():
+            self._clear_preview()
+        return drag
+
+    def _finish(self):
+        drag, self.drag = self.drag, None
+        self._dwell.stop()
+        self._native_poll.stop()
+        self._guide_update.stop()
+        if self._guides is not None:
+            self._guides.hide()
+        if self._preview is not None:
+            self._preview.hide()
+        if drag is not None and isValid(drag.dock):
+            drag.dock.setAllowedAreas(drag.areas)
+
+    def cancel(self):
+        drag = self.drag
+        if drag is None:
+            return
+        self._clear_preview()
+        if isValid(drag.dock) and drag.dock.isFloating():
+            drag.dock.setFloating(True)  # End Qt's internal drag before restoring its allowed areas.
+        self._finish()
