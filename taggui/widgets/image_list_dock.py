@@ -585,6 +585,7 @@ class ImageList(QDockWidget):
         self.filter_line_edit.setPlaceholderText('Filter images')
 
         self.controls_container = QWidget()
+        set_skin_stylesheet(self.controls_container, '', 'browser-header')
         self.controls_container.setMinimumWidth(0)
         self.controls_container.setSizePolicy(
             QSizePolicy.Policy.Ignored,
@@ -599,7 +600,6 @@ class ImageList(QDockWidget):
             QSizePolicy.Policy.Preferred,
         )
         self.sort_combo_box = SortComboBox(key='image_list_sort_by')
-        self.sort_combo_box.setObjectName('imageBrowserSort')
         self.sort_combo_box.addItems(['Default', 'Name', 'Modified', 'Created',
                                      'Review Time', 'Size', 'Type', 'Love / Rate / Bomb', 'Random'])
         self.sort_combo_box.setMinimumWidth(0)
@@ -724,6 +724,7 @@ class ImageList(QDockWidget):
         )
 
         self.footer_controls_container = QWidget()
+        self.footer_controls_container.setProperty('skinRole', 'browser-footer')
         self.footer_controls_container.setMinimumWidth(0)
         self.footer_controls_container.setSizePolicy(
             QSizePolicy.Policy.Ignored,
@@ -770,6 +771,7 @@ class ImageList(QDockWidget):
 
         # A container widget is required to use a layout with a `QDockWidget`.
         container = QWidget()
+        container.setProperty('skinRole', 'browser-body')
         container.setMinimumWidth(0)
         container.setSizePolicy(
             QSizePolicy.Policy.Ignored,
@@ -791,6 +793,7 @@ class ImageList(QDockWidget):
         layout.setSpacing(0)
         layout.addWidget(self.controls_container)
         self.list_view.setMinimumWidth(0)
+        self.list_view.setProperty('skinRole', 'browser-gallery')
         self.list_view.setSizePolicy(
             QSizePolicy.Policy.Ignored,
             QSizePolicy.Policy.Expanding,

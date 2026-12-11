@@ -22,7 +22,7 @@ from pyparsing import (CaselessKeyword, CaselessLiteral, Combine, Group, OpAssoc
 
 from models.proxy_image_list_model import ProxyImageListModel
 from models.image_list_model import natural_sort_key
-from skins.application import set_skin_stylesheet
+from skins.application import active_application_skin, set_skin_stylesheet
 from utils.image import Image
 from widgets.review_badge_paint import draw_overlay_chip, draw_review_badge
 from utils.review_marks import (
@@ -158,12 +158,15 @@ class FilterSuggestionPopup(QFrame):
     _FILTER_MINIMUM_HEIGHT = 108
     _HISTORY_MINIMUM_HEIGHT = 52
     _SIZE_GRIP_SIZE = 14
+    _TEMPLATE_ROW_HEIGHT = 40
+    _HISTORY_ROW_HEIGHT = 26
 
     def __init__(self, parent=None):
         super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
         self.setObjectName('filterSuggestionPopup')
         self.setFrameShape(QFrame.Shape.StyledPanel)
-        self.setStyleSheet(
+        set_skin_stylesheet(
+            self,
             """
             QFrame#filterSuggestionPopup {
                 background-color: palette(base);
@@ -201,7 +204,8 @@ class FilterSuggestionPopup(QFrame):
             QSplitter#filterSuggestionSplitter::handle:vertical:hover {
                 background: palette(highlight);
             }
-            """
+            """,
+            'filter-popup',
         )
 
         layout = QVBoxLayout(self)
@@ -234,7 +238,8 @@ class FilterSuggestionPopup(QFrame):
         self.list_widget.setMinimumHeight(self._FILTER_MINIMUM_HEIGHT)
         self.list_widget.itemClicked.connect(self._choose_item)
         self.list_widget.itemActivated.connect(self._choose_item)
-        self._template_row_height = 40
+        self._template_row_height = self._TEMPLATE_ROW_HEIGHT
+        self._compact_rows = False
         self.list_widget.setStyleSheet('margin-left: 2px;')
         filters_layout.addWidget(self.list_widget, 1)
 
@@ -273,7 +278,7 @@ class FilterSuggestionPopup(QFrame):
         self.history_list_widget.setMinimumHeight(self._HISTORY_MINIMUM_HEIGHT)
         self.history_list_widget.itemClicked.connect(self._choose_history_item)
         self.history_list_widget.itemActivated.connect(self._choose_history_item)
-        self._history_row_height = 26
+        self._history_row_height = self._HISTORY_ROW_HEIGHT
         self.history_list_widget.setStyleSheet('margin-left: 2px;')
         history_layout.addWidget(self.history_list_widget, 1)
 
@@ -318,6 +323,8 @@ class FilterSuggestionPopup(QFrame):
         for text in items:
             item = QListWidgetItem(text)
             item.setData(Qt.ItemDataRole.UserRole, text)
+            if self._compact_rows:
+                item.setToolTip(text)
             item.setSizeHint(QSize(0, self._history_row_height))
             self.history_list_widget.addItem(item)
         has_items = bool(items)
@@ -329,6 +336,22 @@ class FilterSuggestionPopup(QFrame):
         self.history_list_widget.setMinimumHeight(
             self._HISTORY_MINIMUM_HEIGHT if has_items else 0
         )
+
+    def _update_row_density(self, compact: bool):
+        if compact == self._compact_rows:
+            return
+        self._compact_rows = compact
+        self._template_row_height = 26 if compact else self._TEMPLATE_ROW_HEIGHT
+        self._history_row_height = 24 if compact else self._HISTORY_ROW_HEIGHT
+        for index, (title, description, _, _) in enumerate(FILTER_TEMPLATE_SPECS):
+            item = self.list_widget.item(index)
+            item.setText(title if compact else f'{title}\n{description}')
+            item.setToolTip(description if compact else '')
+            item.setSizeHint(QSize(0, self._template_row_height))
+        for index in range(self.history_list_widget.count()):
+            item = self.history_list_widget.item(index)
+            item.setToolTip(item.text() if compact else '')
+            item.setSizeHint(QSize(0, self._history_row_height))
 
     def _minimum_popup_height(self) -> int:
         # Account for the compact panel headers, splitter handle, outer
@@ -381,6 +404,8 @@ class FilterSuggestionPopup(QFrame):
             self._applying_splitter_sizes = False
 
     def show_for(self, line_edit: QLineEdit):
+        compact = active_application_skin() == 'compact'
+        self._update_row_density(compact)
         anchor = line_edit.mapToGlobal(QPoint(0, line_edit.height() + 4))
         screen = QApplication.screenAt(anchor) or line_edit.screen() or QApplication.primaryScreen()
         available_geometry = screen.availableGeometry() if screen is not None else QRect(
@@ -395,7 +420,7 @@ class FilterSuggestionPopup(QFrame):
 
         history_height = 0
         if self._has_history_items:
-            visible_history_rows = max(2, min(self.history_list_widget.count(), 4))
+            visible_history_rows = max(2, min(self.history_list_widget.count(), 3 if compact else 4))
             history_height = max(
                 58,
                 visible_history_rows * self._history_row_height + 6,
@@ -470,7 +495,7 @@ class FilterLineEdit(QLineEdit):
     def __init__(self):
         super().__init__()
         self.setPlaceholderText('Filter Images')
-        set_skin_stylesheet(self, 'padding: 8px;', 'tag-input')
+        set_skin_stylesheet(self, 'padding: 8px;', 'browser-filter')
         self.setClearButtonEnabled(True)
         optionally_quoted_string = (QuotedString(quote_char='"', esc_char='\\')
                                     | QuotedString(quote_char="'",
@@ -647,6 +672,8 @@ class FilterLineEdit(QLineEdit):
     def clear_filter_history(self):
         settings.setValue('image_list_filter_history', [])
         self._suggestion_popup.set_history_items([])
+        if self._suggestion_popup.isVisible() and active_application_skin() == 'compact':
+            self._suggestion_popup.show_for(self)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -663,22 +690,22 @@ class FilterLineEdit(QLineEdit):
     def parse_filter_text(self) -> list | str | None:
         filter_text = self.text()
         if not filter_text:
-            set_skin_stylesheet(self, 'padding: 8px;', 'tag-input')
+            set_skin_stylesheet(self, 'padding: 8px;', 'browser-filter')
             return None
         try:
             filter_ = self.filter_text_parser.parse_string(
                 filter_text, parse_all=True).as_list()[0]
             filter_ = replace_filter_wildcards(filter_)
-            set_skin_stylesheet(self, 'padding: 8px;', 'tag-input')
+            set_skin_stylesheet(self, 'padding: 8px;', 'browser-filter')
             return filter_
         except ParseException:
             # Change the background color when the filter text is invalid.
             if self.palette().color(self.backgroundRole()).lightness() < 128:
                 # Dark red for dark mode.
-                set_skin_stylesheet(self, 'padding: 8px; background-color: #442222;', 'invalid-filter')
+                set_skin_stylesheet(self, 'padding: 8px; background-color: #442222;', 'browser-filter')
             else:
                 # Light red for light mode.
-                set_skin_stylesheet(self, 'padding: 8px; background-color: #ffdddd;', 'invalid-filter')
+                set_skin_stylesheet(self, 'padding: 8px; background-color: #ffdddd;', 'browser-filter')
             return None
 
 

@@ -10234,7 +10234,7 @@ class MainWindow(QMainWindow):
         self._filter_delay = 250  # Reset to initial delay
 
         # Reset visual feedback
-        set_skin_stylesheet(self.image_list.filter_line_edit, '', 'tag-input')
+        set_skin_stylesheet(self.image_list.filter_line_edit, '', 'browser-filter')
 
         self.delayed_filter(restore_saved_index=False)
 

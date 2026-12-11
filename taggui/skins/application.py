@@ -26,12 +26,16 @@ _APP_PROPERTY = 'tagguiApplicationSkin'
 _PALETTE_PROPERTY = 'tagguiApplicationSkinPalette'
 
 
+def active_application_skin():
+    app = QApplication.instance()
+    skin_id = app.property(_APP_PROPERTY) if app is not None else None
+    return skin_id if skin_id in APPLICATION_SKINS else 'original'
+
+
 def set_skin_stylesheet(widget, original, surface='panel', *, scale=1.0):
     """Keep a panel's current original style alongside its skin layer."""
     widget._application_skin_style = (original, surface, scale)
-    app = QApplication.instance()
-    skin_id = app.property(_APP_PROPERTY) if app is not None else None
-    _apply_stylesheet(widget, APPLICATION_SKINS.get(skin_id, APPLICATION_SKINS['original']))
+    _apply_stylesheet(widget, APPLICATION_SKINS[active_application_skin()])
 
 
 def _apply_stylesheet(widget, skin):
@@ -80,7 +84,8 @@ class ApplicationSkinController(QObject):
         dock.setProperty('skinNativeDockTitle', dock.titleBarWidget() is None)
         body = dock.widget()
         if body is not None:
-            body.setProperty('skinRole', 'dock-body')
+            if body.property('skinRole') is None:
+                body.setProperty('skinRole', 'dock-body')
             body._original_skin_background = body.testAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         if not hasattr(dock, '_application_skin_style'):
             dock._application_skin_style = (dock.styleSheet(), None, 1.0)

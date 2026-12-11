@@ -57,8 +57,9 @@ def test_live_skin_preserves_latest_original_stylesheet():
 
         # A validation state can update a widget's original style during Compact.
         invalid = 'padding: 8px; background-color: #442222;'
-        set_skin_stylesheet(field, invalid, 'invalid-filter')
-        assert '#b4737b' in field.styleSheet()
+        set_skin_stylesheet(field, invalid, 'browser-filter')
+        assert '#442222' in field.styleSheet()
+        assert field.font().pixelSize() == 13
 
         controller.select('original')
         assert window.styleSheet() == ''

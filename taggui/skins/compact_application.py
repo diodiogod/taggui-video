@@ -47,6 +47,10 @@ def _frame(background, border=BORDER):
     return f'background-color: {background}; border: 1px solid {border}; border-radius: {RADIUS}px;'
 
 
+_ITEM_VIEW = (f'{_frame(FIELD)} color: {TEXT}; alternate-background-color: {SURFACE};'
+              f' selection-background-color: {SELECTION}; selection-color: {SELECTION_TEXT};')
+
+
 def _controls(scale, scope=''):
     body = max(10, round(13 * scale))
     height = max(13, round(16 * scale))
@@ -75,9 +79,7 @@ def _controls(scale, scope=''):
         ('QLabel:disabled, QCheckBox:disabled, QPushButton:disabled, QToolButton:disabled,'
          ' QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled', f'color: {DISABLED};'),
         ('QPushButton:disabled, QToolButton:disabled', f'background: {SURFACE}; border-color: {BORDER};'),
-        ('QListView, QTreeView, QTableView',
-         f'{_frame(FIELD)} color: {TEXT}; alternate-background-color: {SURFACE};'
-         f' selection-background-color: {SELECTION}; selection-color: {SELECTION_TEXT};'),
+        ('QListView, QTreeView, QTableView', _ITEM_VIEW),
         ('QTreeView, QTableView', _text(body)),
         ('QTreeView::item, QTableView::item', 'padding: 2px 4px;'),
         ('QHeaderView::section',
@@ -258,9 +260,12 @@ def _compact_rules(surface, scale):
     if surface == 'dock-chrome':
         native = 'QDockWidget[skinNativeDockTitle="true"]'
         body = 'QWidget[skinRole="dock-body"]'
+        browser = 'QWidget[skinRole="browser-body"]'
+        browser_footer = 'QWidget[skinRole="browser-footer"]'
         header = 'QWidget[skinRole="dock-header"]'
-        return _controls(1, body + ' ') + '\n' + f"""
-            {body}, {header} {{ background: {PANEL}; }}
+        return _controls(1, body + ' ') + '\n' + _controls(1, browser_footer + ' ') + f"""
+            {body}, {browser}, {header} {{ background: {PANEL}; }}
+            QListView[skinRole="browser-gallery"] {{ {_ITEM_VIEW} }}
             {native} {{
                 {_text(13)} font-weight: 600; color: {TEXT}; background: {PANEL};
             }}
@@ -281,10 +286,8 @@ def _compact_rules(surface, scale):
                 background: {HOVER};
             }}
             {header} QCheckBox, {header} QPushButton[skinRole="dock-aux"] {{ {_text(13)} color: {TEXT}; }}
-            {body} QLabel[skinRole="count"] {{ {_text(12)} color: {MUTED}; }}
-            {body} QComboBox#imageBrowserSort {{
-                min-width: 56px; padding: 3px 4px;
-            }}
+            {body} QLabel[skinRole="count"],
+            {browser_footer} QLabel[skinRole="count"] {{ {_text(12)} color: {MUTED}; }}
         """
     if surface == 'dock-tabs':
         return f"""
@@ -315,15 +318,43 @@ def _compact_rules(surface, scale):
             _rule('QLineEdit:focus', f'border-color: {FOCUS};'),
             _rule('QLineEdit:disabled', f'color: {DISABLED};'),
         ))
-    if surface == 'invalid-filter':
-        return _rule('QLineEdit', f'{_text(13)} {_frame("#472f32", "#b4737b")}'
-                     ' color: #f3e5e5; padding: 3px 6px; min-height: 16px;')
+    if surface == 'browser-header':
+        return _rule('QLabel, QComboBox', _text(13)) + _rule(
+            'QComboBox', 'min-width: 56px; min-height: 16px; padding: 3px 4px;'
+        )
+    if surface == 'browser-filter':
+        return _rule('QLineEdit', f'{_text(13)} padding: 3px 6px; min-height: 16px;')
     if surface == 'browser-tabs':
         return '\n'.join((
-            _rule('QTabBar', 'min-width: 142px;'),
-            _rule('QTabBar::tab', f'{_text(13)} {_frame(BUTTON)} padding: 3px 7px; color: {MUTED};'),
-            _rule('QTabBar::tab:selected', f'background: {SELECTION}; color: {SELECTION_TEXT}; border-color: #6283a5;'),
+            _rule('QTabBar', f'{_text(13)} min-width: 142px;'),
+            _rule('QTabBar::tab', 'min-height: 16px; padding: 3px 7px;'),
         ))
+    if surface == 'filter-popup':
+        return f"""
+            QFrame#filterSuggestionPopup {{
+                background: {PANEL}; border: 1px solid {BORDER}; border-radius: 6px; padding: 0;
+            }}
+            QLabel {{ {_text(12)} color: {TEXT}; font-weight: 600; }}
+            QListWidget {{ {_text(13)} color: {TEXT}; padding: 0; }}
+            QListWidget::item {{ padding: 2px 6px; margin: 0; border-radius: 3px; }}
+            QPushButton {{
+                {_text(12)} color: {TEXT}; background: transparent; border: 1px solid transparent;
+                border-radius: 3px; padding: 2px 5px;
+            }}
+            QPushButton:hover {{ background: {HOVER}; }}
+            QPushButton:focus {{ border-color: {FOCUS}; }}
+            QSplitter#filterSuggestionSplitter {{ border: 0; padding: 0; }}
+            QSplitter#filterSuggestionSplitter::handle:vertical {{
+                background: transparent; margin: 2px 0; border-bottom: 1px solid {DIVIDER};
+            }}
+            QScrollBar:vertical {{ background: {FIELD}; border: 0; width: 8px; margin: 2px 0; }}
+            QScrollBar::handle:vertical {{ background: #5c5c5c; border: 0; min-height: 18px; border-radius: 3px; }}
+            QScrollBar::handle:vertical:hover {{ background: #747474; }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+                height: 0; width: 0; border: 0; background: transparent;
+            }}
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+        """
     if surface == 'captioner-container':
         return _rule('QWidget', f'background-color: {PANEL};')
     return _panel(surface, scale)
