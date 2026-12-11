@@ -3,11 +3,11 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import (
     QAbstractNativeEventFilter, QCoreApplication, QEvent, QLineF, QObject, QPoint,
-    QPointF, QRect, QRectF, QSize, Qt, QTimer,
+    QPointF, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation,
 )
 from PySide6.QtGui import (
     QColor, QCursor, QLinearGradient, QMouseEvent, QMoveEvent, QPainter,
-    QPainterPath, QPen,
+    QPainterPath, QPen, QRadialGradient,
 )
 from PySide6.QtWidgets import QApplication, QDockWidget, QRubberBand, QStyle, QWidget
 from shiboken6 import isValid
@@ -22,7 +22,7 @@ if sys.platform == 'win32':
 DOCK_DWELL_MS = 325
 DOCK_EDGE_ZONE = 14
 DOCK_TAB_ZONE = 48
-_GUIDE_REACH = 64
+_GUIDE_REACH = 80
 _DOCK_ACCENT = QColor('#58b7f7')
 
 _MOUSE = Qt.MouseButton.LeftButton
@@ -87,9 +87,20 @@ class _DockGuides(_DockOverlay):
         self._target = None
         self._pointer = QPoint()
         self._strength = 0.0
+        self._trail_origin = None
+        self._trail_fade = QVariantAnimation(self)
+        self._trail_fade.setStartValue(1.0)
+        self._trail_fade.setEndValue(0.0)
+        self._trail_fade.setDuration(140)
+        self._trail_fade.valueChanged.connect(lambda _: self.update())
 
     def show_target(self, workspace, target, pointer, strength):
         if (target, pointer, strength) != (self._target, self._pointer, self._strength):
+            self._trail_fade.stop()
+            self._trail_origin = None
+            if self.isVisible() and target == self._target and target.side is not None:
+                self._trail_origin = (self._pointer, self._strength)
+                self._trail_fade.start()
             self._target = target
             self._pointer = pointer
             self._strength = strength
@@ -99,6 +110,11 @@ class _DockGuides(_DockOverlay):
         if self.isHidden():
             self.show()
             self.raise_()
+
+    def hideEvent(self, event):
+        self._trail_fade.stop()
+        self._trail_origin = None
+        super().hideEvent(event)
 
     def paintEvent(self, event):
         if self._target is None:
@@ -128,6 +144,7 @@ class _DockGuides(_DockOverlay):
             start, end = QPointF(zone.left(), y), QPointF(zone.right(), y)
             center = QPointF(min(max(pointer.x(), zone.left()), zone.right()), y)
             spread = QPointF(66, 0)
+        edge = QLineF(start, end)
         for width, alpha in ((9, 55), (4, 112), (2, 248)):
             gradient = QLinearGradient(center - spread, center + spread)
             gradient.setColorAt(0.0, self._color(0))
@@ -136,7 +153,77 @@ class _DockGuides(_DockOverlay):
             gradient.setColorAt(0.72, self._color(alpha * 0.35))
             gradient.setColorAt(1.0, self._color(0))
             painter.setPen(QPen(gradient, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
-            painter.drawLine(QLineF(start, end))
+            painter.drawLine(edge)
+        self._paint_edge_lights(painter, edge, zone, pointer)
+
+    @staticmethod
+    def _light_positions(edge, zone, pointer, strength):
+        start = 3
+        end = edge.length() - start
+        offset = pointer.x() - edge.x1() if edge.dx() else pointer.y() - edge.y1()
+        if zone.contains(pointer):
+            return (min(max(offset, start), end),)
+
+        gap = 4
+        anchor = min(max(offset, start + gap), end - gap)
+        progress = strength ** 2 * (3 - 2 * strength)
+        spread = 0.6 * (1 - progress)
+        first = anchor - gap
+        second = anchor + gap
+        return (
+            first + (start - first) * spread,
+            second + (end - second) * spread,
+        )
+
+    def _paint_edge_lights(self, painter, edge, zone, pointer):
+        length = edge.length()
+        if length < 14:
+            return
+        positions = self._light_positions(edge, zone, pointer, self._strength)
+        opacity = self._strength ** 0.5
+        if self._trail_origin is not None and self._trail_fade.currentValue() > 0:
+            old_pointer, old_strength = self._trail_origin
+            previous = self._light_positions(edge, zone, old_pointer - self.pos(), old_strength)
+            if len(previous) == len(positions):
+                trail_color = QColor(_DOCK_ACCENT)
+                trail_color.setAlphaF(0.8 * opacity * self._trail_fade.currentValue())
+                for old, position in zip(previous, positions):
+                    self._paint_light_trail(painter, edge, position, old, trail_color)
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        halo_color = QColor(_DOCK_ACCENT)
+        halo_color.setAlphaF(0.7 * opacity)
+        core_color = halo_color.lighter(140)
+        core_color.setAlphaF(0.96 * opacity)
+        radius = 2.5 if len(positions) == 1 else 2
+        for position in positions:
+            point = edge.pointAt(position / length)
+            halo = QRadialGradient(point, 5)
+            halo.setColorAt(0, halo_color)
+            halo.setColorAt(1, self._color(0))
+            painter.setBrush(halo)
+            painter.drawEllipse(point, 5, 5)
+            painter.setBrush(core_color)
+            painter.drawEllipse(point, radius, radius)
+
+    def _paint_light_trail(self, painter, edge, position, previous, color):
+        travel = position - previous
+        if abs(travel) < 0.25:
+            return
+        length = edge.length()
+        # Cap the streak so fast movement doesn't light up the whole divider.
+        tail_offset = min(max(2.5 * travel, -24), 24)
+        tail_position = min(max(position - tail_offset, 3), length - 3)
+        tail = edge.pointAt(tail_position / length)
+        head = edge.pointAt(position / length)
+        gradient = QLinearGradient(tail, head)
+        gradient.setColorAt(0.0, self._color(0))
+        for width, opacity in ((7, 0.34), (3, 1.0)):
+            head_color = QColor(color)
+            head_color.setAlphaF(color.alphaF() * opacity)
+            gradient.setColorAt(1.0, head_color)
+            painter.setPen(QPen(gradient, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+            painter.drawLine(QLineF(tail, head))
 
     def _paint_tabs(self, painter, zone):
         painter.translate(zone.center())

@@ -5,6 +5,12 @@ All notable changes to TagGUI Video 1M are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.13] - 2026-12-10
+
+### Changed
+
+- On Windows and Linux/X11, floating panels show blue docking guides as you drag. Lights converge as you approach a split target. To dock, pause on an edge or tab target until the placement preview appears, then release. Moving clears the preview and restarts the delay. Releasing before the preview leaves the panel floating.
+
 ## [1.8.12] - 2026-12-10
 
 ### Fixed
