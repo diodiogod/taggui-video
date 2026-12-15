@@ -20,10 +20,21 @@ from utils.settings import settings
 from utils.settings_widgets import SettingsComboBox
 from utils.text_edit_item_delegate import TextEditItemDelegate
 from utils.utils import get_confirmation_dialog_reply, list_with_and, pluralize
+from widgets.dock_header import MIN_PANEL_WIDTH
 
 
 def _single_line_text(text: str) -> str:
     return ' '.join(str(text).split())
+
+
+def _paint_narrow_control(combo, painter):
+    # When the two icons would overlap, keep only the action icon.
+    if combo.width() >= 50 or combo.left_icon.isNull():
+        return False
+    icon_rect = QRect(0, 0, 16, 16)
+    icon_rect.moveCenter(combo.rect().center())
+    combo.left_icon.paint(painter, icon_rect)
+    return True
 
 
 def _control_label(combo, prefix, width, suffix=''):
@@ -56,6 +67,8 @@ class PrefixedSettingsComboBox(SettingsComboBox):
         self.initStyleOption(option)
         option.currentText = ''
         painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
+        if _paint_narrow_control(self, painter):
+            return
         edit_rect = self.style().subControlRect(
             QStyle.ComplexControl.CC_ComboBox,
             option,
@@ -155,6 +168,8 @@ class SortByOrderComboBox(QComboBox):
         self.initStyleOption(option)
         option.currentText = ''
         painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
+        if _paint_narrow_control(self, painter):
+            return
         edit_rect = self.style().subControlRect(
             QStyle.ComplexControl.CC_ComboBox,
             option,
@@ -508,6 +523,7 @@ class AllTagsEditor(QDockWidget):
         # A container widget is required to use a layout with a `QDockWidget`.
         container = QWidget()
         container.setObjectName('allTagsRoot')
+        container.setMinimumWidth(MIN_PANEL_WIDTH)
         layout = QVBoxLayout(container)
         set_panel_layout(layout, (8, 6, 8, 8), 8)
         list_container = QWidget()

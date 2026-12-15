@@ -57,6 +57,7 @@ from PySide6.QtWidgets import (
 from controllers.pipeline_runner import PipelineRunner
 from models.image_batch import ImageBatchItem
 from skins.application import set_panel_layout, set_skin_stylesheet
+from widgets.dock_header import MIN_PANEL_WIDTH
 from auto_captioning.models_list import MODELS
 from widgets.auto_markings import MarkingModelComboBox
 from utils.auto_marking_preferences import saved_class_labels_for_model
@@ -1393,7 +1394,7 @@ class PipelineEditor(QDockWidget):
         self.setObjectName("pipeline_editor")
         self.setWindowTitle("Pipelines")
         self.setAllowedAreas(Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea)
-        self.setMinimumSize(120, 28)
+        self.setMinimumSize(MIN_PANEL_WIDTH, 28)
         self.min_ui_zoom = 60
         self.max_ui_zoom = 160
         self.ui_zoom_step = 10
@@ -1573,7 +1574,7 @@ class PipelineEditor(QDockWidget):
         self._update_compact_visibility()
 
     def minimumSizeHint(self):
-        return QSize(120, 28)
+        return QSize(MIN_PANEL_WIDTH, 28)
 
     def _install_ui_zoom_filters(self):
         sections = (

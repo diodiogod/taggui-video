@@ -21,6 +21,7 @@ from utils.auto_marking_preferences import (
 )
 from models.image_list_model import ImageListModel
 from skins.application import set_panel_layout, set_skin_stylesheet
+from widgets.dock_header import MIN_PANEL_WIDTH
 from utils.utils import pluralize
 from utils.big_widgets import TallPushButton
 from utils.settings import settings, DEFAULT_SETTINGS
@@ -661,7 +662,7 @@ class AutoMarkings(QDockWidget):
         self.setWindowTitle('Auto-Markings')
         self.setAllowedAreas(Qt.DockWidgetArea.LeftDockWidgetArea |
                              Qt.DockWidgetArea.RightDockWidgetArea)
-        self.setMinimumSize(150, 80)
+        self.setMinimumSize(MIN_PANEL_WIDTH, 80)
 
         self.start_cancel_button = TallPushButton('Start Auto-Marking')
         self.start_cancel_button.setObjectName('autoMarkingsPrimaryButton')
@@ -769,7 +770,7 @@ class AutoMarkings(QDockWidget):
         QTimer.singleShot(0, self, self._restore_cached_categories_for_saved_model)
 
     def minimumSizeHint(self):
-        return QSize(150, 80)
+        return QSize(MIN_PANEL_WIDTH, 80)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

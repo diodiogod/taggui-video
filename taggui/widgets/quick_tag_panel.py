@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from widgets.dock_header import DockHeader, MIN_PANEL_WIDTH
 from widgets.quick_sort_panel import QuickSortKeyButton
 from skins.application import set_skin_stylesheet
 
@@ -176,12 +177,9 @@ class QuickTagPanel(QDockWidget):
         self._load_profiles()
 
     def _build_title_bar(self):
-        title_widget = QWidget()
-        title_widget.setProperty('skinRole', 'dock-header')
+        title_widget = DockHeader()
         self._title_widget = title_widget
-        title_layout = QHBoxLayout(title_widget)
-        title_layout.setContentsMargins(6, 2, 6, 2)
-        title_layout.setSpacing(4)
+        title_layout = title_widget.controls
         title = QPushButton("Quick Tag Review")
         title.setObjectName("quickTagDockTitle")
         title.setFlat(True)
@@ -207,15 +205,15 @@ class QuickTagPanel(QDockWidget):
         close_button.clicked.connect(self.close)
         title_layout.addWidget(title)
         title_layout.addStretch(1)
-        title_layout.addWidget(float_button)
-        title_layout.addWidget(close_button)
+        title_widget.layout().addWidget(float_button)
+        title_widget.layout().addWidget(close_button)
         self.header_actions = {'float': float_button, 'close': close_button}
         self.setTitleBarWidget(title_widget)
 
     def _build_ui(self):
         root = QWidget(self)
         root.setObjectName("quickTagRoot")
-        root.setMinimumSize(0, 0)
+        root.setMinimumSize(MIN_PANEL_WIDTH, 0)
         root.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         layout = QVBoxLayout(root)
         layout.setContentsMargins(8, 6, 8, 6)

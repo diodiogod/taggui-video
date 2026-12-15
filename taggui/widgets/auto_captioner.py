@@ -40,6 +40,7 @@ from skins.application import set_panel_layout, set_skin_stylesheet
 from utils.big_widgets import TallPushButton
 from utils.prompt_history import get_prompt_history
 from utils.field_history import get_field_history
+from widgets.dock_header import MIN_PANEL_WIDTH
 from widgets.field_history_popup import FieldHistoryPopup
 from utils.enums import CaptionDevice, CaptionPosition
 from utils.settings import DEFAULT_SETTINGS, settings, get_tag_separator
@@ -2041,7 +2042,7 @@ class AutoCaptioner(QDockWidget):
             QAbstractScrollArea.SizeAdjustPolicy.AdjustToContents)
         self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
         self.mode_container = QWidget()
-        self.mode_container.setMinimumHeight(0)
+        self.mode_container.setMinimumSize(MIN_PANEL_WIDTH, 0)
         self.mode_container.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Expanding,
@@ -2081,7 +2082,7 @@ class AutoCaptioner(QDockWidget):
     def minimumSizeHint(self):
         base_hint = super().minimumSizeHint()
         if self.layout_mode == AUTO_CAPTIONER_LAYOUT_MODE_COMPACT:
-            return QSize(max(160, base_hint.width()), 72)
+            return QSize(base_hint.width(), 72)
         return base_hint
 
     def sizeHint(self):

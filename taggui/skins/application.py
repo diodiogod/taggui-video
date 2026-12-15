@@ -196,6 +196,14 @@ class ApplicationSkinController(QObject):
 
     def eventFilter(self, obj, event):
         if obj is self.window:
+            if self.current_id == 'compact':
+                kind = event.type()
+                if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
+                    if event.button() == Qt.MouseButton.LeftButton:
+                        self._compact_style.separator_pressed = kind == QEvent.Type.MouseButtonPress
+                        obj.update()
+                elif kind in (QEvent.Type.UngrabMouse, QEvent.Type.WindowDeactivate, QEvent.Type.Hide):
+                    self._compact_style.separator_pressed = False
             if event.type() == QEvent.Type.ChildPolished:
                 child = event.child()
                 if isinstance(child, QTabBar):
@@ -225,6 +233,7 @@ class ApplicationSkinController(QObject):
                 # QProxyStyle takes ownership of its base. Give it a private copy.
                 self._compact_style = CompactWindowStyle(self.window.style().name())
                 self._compact_style.setParent(self)
+            self._compact_style.separator_pressed = False
             self.window.setStyle(self._compact_style)
         elif self._compact_style is not None:
             self.window.setStyle(None)

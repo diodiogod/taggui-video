@@ -72,15 +72,19 @@ class CompactDockButtons(QObject):
 class CompactWindowStyle(QProxyStyle):
     """Draw the divider inside Qt's existing draggable separator."""
 
+    separator_pressed = False
+
     def drawPrimitive(self, element, option, painter, widget=None):
         if element != QStyle.PrimitiveElement.PE_IndicatorDockWidgetResizeHandle:
             return super().drawPrimitive(element, option, painter, widget)
         rect = option.rect
+        hovered = not self.separator_pressed and option.state & QStyle.StateFlag.State_MouseOver
         if rect.width() > rect.height():
             line = QRect(rect.left(), rect.center().y(), rect.width(), 1)
-        else:
+        elif hovered:
             line = QRect(rect.center().x(), rect.top(), 1, rect.height())
-        hovered = option.state & QStyle.StateFlag.State_MouseOver
+        else:
+            return
         painter.fillRect(line, QColor(FOCUS if hovered else DIVIDER))
 
 
@@ -109,6 +113,7 @@ def apply_compact_header(dock, compact, floating):
         body.setContentsMargins(body_margins)
         body.setSpacing(body_spacing)
         del dock._original_header_layout
+    dock._title_widget.controls.setSpacing(header.spacing())
     for action, button in dock.header_actions.items():
         if not hasattr(button, '_original_header_style'):
             button._original_header_style = (button.text(), button.icon(), button.iconSize(),

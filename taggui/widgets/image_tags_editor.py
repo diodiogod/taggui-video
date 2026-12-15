@@ -43,6 +43,7 @@ from utils.spatial_caption import (
 from utils.text_transform import TextTransformOptions, transform_text
 from utils.text_edit_item_delegate import TextEditItemDelegate
 from utils.utils import get_confirmation_dialog_reply
+from widgets.dock_header import DockHeader, MIN_PANEL_WIDTH
 from widgets.image_list import ImageList
 from widgets.descriptive_text_edit import DescriptiveTextEdit
 
@@ -726,13 +727,10 @@ class ImageTagsEditor(QDockWidget):
                              | Qt.DockWidgetArea.RightDockWidgetArea)
 
         # Create custom title bar with checkbox and standard buttons
-        title_widget = QWidget()
-        title_widget.setProperty('skinRole', 'dock-header')
+        title_widget = DockHeader()
         self._title_widget = title_widget
         title_widget.installEventFilter(self)
-        title_layout = QHBoxLayout(title_widget)
-        title_layout.setContentsMargins(6, 2, 6, 2)
-        title_layout.setSpacing(4)
+        title_layout = title_widget.controls
 
         self.tags_mode_button = QPushButton('Image Tags')
         self.tags_mode_button.setCheckable(True)
@@ -849,8 +847,8 @@ class ImageTagsEditor(QDockWidget):
         title_layout.addWidget(self.descriptive_mode_checkbox)
         title_layout.addWidget(self.grammar_check_button)
         title_layout.addWidget(self.text_transform_button)
-        title_layout.addWidget(float_button)
-        title_layout.addWidget(close_button)
+        title_widget.layout().addWidget(float_button)
+        title_widget.layout().addWidget(close_button)
         self.header_actions = {
             'grammar': self.grammar_check_button,
             'transform': self.text_transform_button,
@@ -942,6 +940,7 @@ class ImageTagsEditor(QDockWidget):
         self.token_count_label.setProperty('skinRole', 'count')
         # A container widget is required to use a layout with a `QDockWidget`.
         container = QWidget()
+        container.setMinimumWidth(MIN_PANEL_WIDTH)
         layout = QVBoxLayout(container)
         input_layout = QHBoxLayout()
         input_layout.setContentsMargins(0, 0, 0, 0)

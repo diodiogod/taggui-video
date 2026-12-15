@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
 )
 
 from skins.application import set_panel_layout, set_skin_stylesheet
+from widgets.dock_header import MIN_PANEL_WIDTH
 from utils.ideogram_caption import (
     IdeogramCaption,
     IdeogramCaptionError,
@@ -728,7 +729,7 @@ class IdeogramCaptionEditor(QDockWidget):
         self.reload_caption()
 
     def minimumSizeHint(self):
-        return QSize(180, 112)
+        return QSize(MIN_PANEL_WIDTH, 112)
 
     def sizeHint(self):
         return QSize(300, 240)
