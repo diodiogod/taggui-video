@@ -3,7 +3,7 @@ import time
 
 from widgets.image_list_shared import *  # noqa: F401,F403
 from widgets.image_list_view import ImageListView
-from skins.application import set_skin_stylesheet
+from skins.application import active_application_skin, set_panel_layout, set_skin_stylesheet
 from PySide6.QtWidgets import (
     QApplication,
     QInputDialog,
@@ -302,6 +302,13 @@ class ControlsToggleStrip(QFrame):
             widget = widget.parentWidget()
         return widget
 
+    def sizeHint(self):
+        hint = super().sizeHint()
+        # QDockWidget reserves the title's hint even when the strip is fixed shorter.
+        if self._variant == 'top' and not self._floating_mode and active_application_skin() == 'compact':
+            hint.setHeight(min(hint.height(), self.maximumHeight()))
+        return hint
+
     def set_strip_height(self, height: int):
         height = max(
             4,
@@ -592,8 +599,7 @@ class ImageList(QDockWidget):
             QSizePolicy.Policy.Fixed,
         )
         self.controls_layout = QHBoxLayout(self.controls_container)
-        self.controls_layout.setContentsMargins(4, 2, 4, 2)
-        self.controls_layout.setSpacing(6)
+        set_panel_layout(self.controls_layout, (4, 2, 4, 2), 6, compact_margins=(4, 0, 4, 2))
         self.sort_label = QLabel('Sort')
         self.sort_label.setSizePolicy(
             QSizePolicy.Policy.Maximum,
