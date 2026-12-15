@@ -5,6 +5,12 @@ All notable changes to TagGUI Video 1M are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.16] - 2026-12-15
+
+### Changed
+
+- Compact is now the default application skin. Existing saved skin selections are preserved.
+
 ## [1.8.15] - 2026-12-15
 
 ### Added

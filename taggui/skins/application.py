@@ -22,6 +22,7 @@ APPLICATION_SKINS = {
     'original': ApplicationSkin('Original'),
     'compact': ApplicationSkin('Compact', compact_stylesheet),
 }
+DEFAULT_APPLICATION_SKIN = 'compact'
 _SETTINGS_KEY = 'application_skin'
 _APP_PROPERTY = 'tagguiApplicationSkin'
 _PALETTE_PROPERTY = 'tagguiApplicationSkinPalette'
@@ -82,7 +83,7 @@ def _zoom_stylesheet(stylesheet, scale):
 def active_application_skin():
     app = QApplication.instance()
     skin_id = app.property(_APP_PROPERTY) if app is not None else None
-    return skin_id if skin_id in APPLICATION_SKINS else 'original'
+    return skin_id if skin_id in APPLICATION_SKINS else DEFAULT_APPLICATION_SKIN
 
 
 def set_panel_layout(layout, margins, spacing, *, scale=1.0, compact_margins=(8, 4, 8, 6)):
@@ -162,7 +163,7 @@ class ApplicationSkinController(QObject):
         for dock in window.findChildren(QDockWidget, options=Qt.FindChildOption.FindDirectChildrenOnly):
             self.prepare_dock(dock)
         window.installEventFilter(self)
-        self._apply(settings.value(_SETTINGS_KEY, 'original', type=str))
+        self._apply(settings.value(_SETTINGS_KEY, DEFAULT_APPLICATION_SKIN, type=str))
 
     def prepare_dock(self, dock):
         """Apply chrome on the dock itself so Qt leaves the menu and toolbars alone."""
@@ -232,7 +233,7 @@ class ApplicationSkinController(QObject):
 
     def _apply(self, skin_id):
         if not isinstance(skin_id, str) or skin_id not in APPLICATION_SKINS:
-            skin_id = 'original'
+            skin_id = DEFAULT_APPLICATION_SKIN
         if skin_id == self.current_id:
             return
         self.current_id = skin_id
