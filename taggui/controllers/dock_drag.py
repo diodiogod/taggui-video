@@ -334,6 +334,9 @@ class DockDragController(QObject):
         self._guide_update = QTimer(self, singleShot=True, interval=16)
         self._guide_update.timeout.connect(self._show_guides)
         self._dwell = QTimer(self, singleShot=True)
+        # Qt animates the insertion after release. Allow the final debounced
+        # thumbnail layout to run before automatic column snapping resumes.
+        self._drop_settling = QTimer(self, singleShot=True, interval=500)
         self._dwell.setTimerType(Qt.TimerType.PreciseTimer)
         self._dwell.timeout.connect(self._show_preview)
         self._native_poll = QTimer(self, interval=16)
@@ -543,6 +546,9 @@ class DockDragController(QObject):
         if self._replaying:
             return False
         kind = event.type()
+        if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.NonClientAreaMouseButtonPress,
+                    QEvent.Type.Wheel) and self._drop_settling.isActive():
+            self._drop_settling.stop()
         if kind in (QEvent.Type.Polish, QEvent.Type.Show, QEvent.Type.Resize) and self.owns(obj):
             self._watch_floating_size(obj)
             if not obj.isFloating():
@@ -599,6 +605,9 @@ class DockDragController(QObject):
                     self.native_release()
                 return True  # Only the move loop's end may finish the native drag.
         return False
+
+    def preserving_dock_layout(self):
+        return self.drag is not None or self._drop_settling.isActive()
 
     def _inside_preview(self, pos):
         return (self.drag.hovering and self._preview is not None
@@ -740,6 +749,8 @@ class DockDragController(QObject):
         if (cancel or self._preview is None or not self._preview.isVisible()
                 or (drag.position != pos and not self._inside_preview(pos))):
             self._clear_preview()
+        elif drag.hovering:
+            self._drop_settling.start()
         drag.position = pos
         return drag
 

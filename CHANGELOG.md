@@ -5,6 +5,12 @@ All notable changes to TagGUI Video 1M are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.18] - 2026-12-15
+
+### Fixed
+
+- Docking Folders to the left of the Image List no longer shrinks both panels and unexpectedly expands the main viewer.
+
 ## [1.8.17] - 2026-12-15
 
 ### Added

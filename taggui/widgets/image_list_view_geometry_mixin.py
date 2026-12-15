@@ -699,6 +699,11 @@ class ImageListViewGeometryMixin:
         if not self.use_masonry:
             return False
         host = self.window()
+        # A dock preview also resizes the viewport. Snapping that temporary
+        # width can resize the entire split before Qt finishes inserting it.
+        dock_drag = getattr(host, "_dock_drag", None)
+        if dock_drag is not None and dock_drag.preserving_dock_layout():
+            return False
         width_ratio = getattr(host, "_image_list_width_ratio", None)
         if (width_ratio is not None and width_ratio.preserve_ratio
                 and getattr(host, "image_list", None) is width_ratio.dock
