@@ -5,6 +5,22 @@ All notable changes to TagGUI Video 1M are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.15] - 2026-12-15
+
+### Added
+
+- Added a live **Compact** application skin alongside the original appearance. Switch skins in Settings.
+
+### Changed
+
+- Compact uses consistent panel typography, controls, headers and floating title bars, with refined dock tabs and dividers.
+- Image List filter suggestions and history use denser rows in Compact. Scrollbars share a consistent style, with a wider Image List track for dragging and page jumps.
+- Dock panels can be resized narrower. Compact Image List controls sit closer to the collapse bar.
+
+### Fixed
+
+- Ctrl+wheel panel and text zoom now work consistently across more panels. Reset zoom is available in Settings.
+
 ## [1.8.14] - 2026-12-10
 
 ### Changed
