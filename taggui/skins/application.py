@@ -134,6 +134,10 @@ def _apply_stylesheet(widget, skin):
         stylesheet = f'* {{ {original} }}' if original and '{' not in original else original
         stylesheet = '\n'.join(filter(None, (stylesheet, chrome, override)))
     stylesheet = _zoom_stylesheet(stylesheet, scale)
+    # Keep the scrollbar hit area independent of panel and text zoom. Local
+    # scrollbar rules take precedence over styles inherited from a dock.
+    if skin.stylesheet is not None and (dock or 'QScrollBar' in original or surface == 'filter-popup'):
+        stylesheet += '\n' + skin.stylesheet('scrollbars', 1.0, palette)
     if widget.styleSheet() != stylesheet:
         widget.setStyleSheet(stylesheet)
     if dock and widget.widget() is not None:

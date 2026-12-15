@@ -398,6 +398,42 @@ def compact_stylesheet(surface, scale, palette):
 
 @lru_cache(maxsize=128)
 def _compact_rules(surface, scale):
+    if surface == 'scrollbars':
+        return f"""
+            QWidget QScrollBar:vertical, QWidget QScrollBar:horizontal {{
+                background: transparent; border: 0; margin: 0; padding: 0;
+            }}
+            QWidget QScrollBar:vertical {{ width: 12px; }}
+            QWidget QScrollBar:horizontal {{ height: 12px; }}
+            QWidget QScrollBar::handle:vertical, QWidget QScrollBar::handle:horizontal {{
+                background: #626262; border: 0; border-radius: 3px;
+            }}
+            QWidget QScrollBar::handle:vertical {{ margin: 0 3px; min-height: 24px; }}
+            QWidget QScrollBar::handle:horizontal {{ margin: 3px 0; min-width: 24px; }}
+            QWidget QScrollBar::handle:vertical:hover, QWidget QScrollBar::handle:horizontal:hover {{
+                background: #858585;
+            }}
+            QWidget QScrollBar::handle:vertical:pressed, QWidget QScrollBar::handle:horizontal:pressed {{
+                background: #a0a0a0;
+            }}
+            QWidget QScrollBar::add-line, QWidget QScrollBar::sub-line {{
+                background: transparent; border: 0; width: 0; height: 0;
+            }}
+            QWidget QScrollBar::add-page, QWidget QScrollBar::sub-page,
+            QAbstractScrollArea::corner {{ background: transparent; border: 0; }}
+
+            /* Leave room for both the gallery's page jump and precision dragging.
+               The handle margins inset the paint only, keeping the full hit area. */
+            QListView[skinRole="browser-gallery"] QScrollBar {{ background: {PANEL}; }}
+            QListView[skinRole="browser-gallery"] QScrollBar:vertical {{ width: 16px; }}
+            QListView[skinRole="browser-gallery"] QScrollBar::handle:vertical {{
+                min-height: 36px; border-radius: 5px;
+            }}
+            QListView[skinRole="browser-gallery"] QScrollBar::add-page:vertical:hover,
+            QListView[skinRole="browser-gallery"] QScrollBar::sub-page:vertical:hover {{
+                background: rgba(255, 255, 255, 18);
+            }}
+        """
     if surface == 'dock-chrome':
         native = 'QDockWidget[skinNativeDockTitle="true"]'
         body = 'QWidget[skinRole="dock-body"]'
@@ -505,13 +541,6 @@ def _compact_rules(surface, scale):
             QSplitter#filterSuggestionSplitter::handle:vertical {{
                 background: transparent; margin: 2px 0; border-bottom: 1px solid {DIVIDER};
             }}
-            QScrollBar:vertical {{ background: {FIELD}; border: 0; width: 8px; margin: 2px 0; }}
-            QScrollBar::handle:vertical {{ background: #5c5c5c; border: 0; min-height: 18px; border-radius: 3px; }}
-            QScrollBar::handle:vertical:hover {{ background: #747474; }}
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
-                height: 0; width: 0; border: 0; background: transparent;
-            }}
-            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
         """
     if surface == 'captioner-container':
         return _rule('QWidget', f'background-color: {PANEL};')
