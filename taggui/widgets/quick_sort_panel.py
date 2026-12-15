@@ -6,12 +6,12 @@ from copy import deepcopy
 from pathlib import Path
 from weakref import WeakSet
 
-from skins.application import set_panel_layout, set_skin_stylesheet
+from skins.application import active_application_skin, set_panel_layout, set_skin_stylesheet
 from utils.latest_task import LatestTask
 from utils.quick_sort_count import count_quick_sort_requests
 
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QKeySequence
+from PySide6.QtCore import QEvent, QModelIndex, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QKeySequence, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QAbstractItemView,
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -32,6 +33,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStyle,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -91,6 +93,7 @@ class _QuickSortMappingList(QListWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("quickSortMappingList")
+        self._stacked = False
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
@@ -104,15 +107,13 @@ class _QuickSortMappingList(QListWidget):
         self.model().rowsMoved.connect(lambda *_args: self.order_changed.emit())
 
     def _content_height(self) -> int:
-        total = max(0, self.frameWidth() * 2 + 4)
+        total = self.frameWidth() * 2 + 2 * self.spacing() * self.count()
         for row in range(self.count()):
-            height = self.sizeHintForRow(row)
+            height = self.item(row).sizeHint().height()
             if height <= 0:
                 widget = self.itemWidget(self.item(row))
                 height = widget.sizeHint().height() if widget is not None else 0
             total += max(0, height)
-        if self.count() > 1:
-            total += (self.count() - 1) * self.spacing()
         return total
 
     def sizeHint(self):
@@ -122,9 +123,29 @@ class _QuickSortMappingList(QListWidget):
         return QSize(0, self._content_height())
 
     def refresh_height(self):
+        compact = active_application_skin() == "compact"
+        self._stacked = compact and self.width() < 226
+        self.setSpacing(0 if compact else 8)
+        self.ensurePolished()
+        for row in range(self.count()):
+            item = self.item(row)
+            card = self.itemWidget(item)
+            if card is not None:
+                card.ensurePolished()
+                card.apply_density(compact, self._stacked)
+                item.setSizeHint(QSize(0, card.sizeHint().height()))
         self._sync_item_width()
         self.setFixedHeight(self._content_height())
         self.updateGeometry()
+
+    def sort_by_name(self):
+        # Move whole rows so live editors, shortcuts, colors and IDs stay together.
+        items = [self.item(i) for i in range(self.count())]
+        items.sort(key=lambda item: self.itemWidget(item).destination_edit.text().strip().casefold())
+        for target, item in enumerate(items):
+            source = self.row(item)
+            if source != target:
+                self.model().moveRow(QModelIndex(), source, QModelIndex(), target)
 
     def _sync_item_width(self):
         width = self.viewport().width()
@@ -141,7 +162,10 @@ class _QuickSortMappingList(QListWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._sync_item_width()
+        if self._stacked != (active_application_skin() == "compact" and self.width() < 226):
+            self.refresh_height()
+        else:
+            self._sync_item_width()
 
 
 class QuickSortDragHandle(QLabel):
@@ -153,6 +177,15 @@ class QuickSortDragHandle(QLabel):
         self.setObjectName("quickSortDragHandle")
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.setToolTip("Drag to reorder")
+
+    def paintEvent(self, event):
+        if active_application_skin() != "compact":
+            return super().paintEvent(event)
+        painter = QPainter(self)
+        color = self.palette().windowText().color()
+        for x in (-3, 1):
+            for y in (-5, -1, 3):
+                painter.fillRect(self.width() // 2 + x, self.height() // 2 + y, 2, 2, color)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -202,13 +235,12 @@ class QuickSortKeyButton(QPushButton):
 
     def _refresh_text(self):
         self.setText(self._key or "Set key")
-        self.setToolTip(
-            "Click, then press the keyboard key used for this Quick Sort choice."
-        )
+        hint = "Click and press a shortcut. Esc cancels."
+        self.setToolTip(f"{self._key}\n{hint}" if self._key else hint)
 
     def begin_capture(self):
         self._capturing = True
-        self.setText("Press key…")
+        self.setText("…" if self.width() < self.fontMetrics().horizontalAdvance("Press key…") + 8 else "Press key…")
         self.setProperty("capturing", True)
         self.style().unpolish(self)
         self.style().polish(self)
@@ -292,7 +324,7 @@ class QuickSortMappingCard(QFrame):
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Fixed,
         )
-        root = QHBoxLayout(self)
+        root = QGridLayout(self)
         root.setContentsMargins(4, 3, 4, 3)
         root.setSpacing(5)
         self.drag_handle = QuickSortDragHandle()
@@ -315,10 +347,7 @@ class QuickSortMappingCard(QFrame):
         self.destination_edit.setPlaceholderText(
             "Destination" if kind == "destination" else kind.title()
         )
-        self.destination_edit.setToolTip(
-            "Used both for feedback and as the relative destination folder. "
-            "Nested folders such as People/Heads are allowed."
-        )
+        self.destination_edit.setToolTip("Folder and display name. Nested paths like People/Heads are allowed.")
         self.destination_edit.setMinimumWidth(0)
         self.destination_edit.setSizePolicy(
             QSizePolicy.Policy.Ignored,
@@ -332,12 +361,14 @@ class QuickSortMappingCard(QFrame):
         self.remove_button.setObjectName("quickSortRemoveButton")
         self.remove_button.setFixedSize(22, 22)
         self.remove_button.setToolTip(f"Remove this {kind}")
-        root.addWidget(self.drag_handle)
-        root.addWidget(self.enabled_check)
-        root.addWidget(self.key_button)
-        root.addWidget(self.destination_edit, 1)
-        root.addWidget(self.color_button)
-        root.addWidget(self.remove_button)
+        root.addWidget(self.drag_handle, 0, 0)
+        root.addWidget(self.enabled_check, 0, 1)
+        root.addWidget(self.key_button, 0, 2)
+        root.setColumnStretch(3, 1)
+        root.addWidget(self.destination_edit, 0, 3)
+        root.addWidget(self.color_button, 0, 4)
+        root.addWidget(self.remove_button, 0, 5)
+        self._stacked = False
 
         self.enabled_check.toggled.connect(self.changed)
         self.key_button.key_changed.connect(lambda _key: self.changed.emit())
@@ -347,6 +378,25 @@ class QuickSortMappingCard(QFrame):
             lambda: self.remove_requested.emit(self.mapping_id)
         )
         self._refresh_accent()
+
+    def apply_density(self, compact, stacked):
+        layout = self.layout()
+        if stacked != self._stacked:
+            self._stacked = stacked
+            layout.removeWidget(self.destination_edit)
+            if stacked:
+                layout.addWidget(self.destination_edit, 1, 0, 1, 6)
+            else:
+                layout.addWidget(self.destination_edit, 0, 3)
+        layout.setContentsMargins(4, 2 if compact else 3, 4, 2 if compact else 3)
+        layout.setSpacing(4 if compact else 5)
+        layout.setVerticalSpacing(0)
+        self.drag_handle.setFixedWidth(16 if compact else self.drag_handle.sizeHint().width())
+        self.drag_handle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.key_button.setFixedWidth(42 if compact else 52)
+        side = 16 if compact else 20
+        self.color_button.setFixedSize(side, side)
+        layout.invalidate()
 
     def _start_drag(self):
         parent = self.parentWidget()
@@ -456,6 +506,7 @@ class QuickSortPanel(QDockWidget):
         self._build_ui()
         self._apply_style()
         self._load_profiles()
+        self.refresh_density()
         self._install_ui_zoom_filters()
 
     def _build_ui(self):
@@ -472,13 +523,10 @@ class QuickSortPanel(QDockWidget):
         profile_row.setSpacing(6)
         self.profile_combo = QComboBox()
         self.profile_combo.setEditable(True)
+        self.profile_combo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.profile_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         self.profile_combo.setToolTip(
             "Choose a profile, or edit its name here and press Enter."
-        )
-        self.profile_combo.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Fixed,
         )
         self.add_profile_button = QPushButton("+")
         self.add_profile_button.setToolTip("Create a new profile")
@@ -507,12 +555,15 @@ class QuickSortPanel(QDockWidget):
         content.setObjectName("quickSortContent")
         content.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         content_layout = QVBoxLayout(content)
+        self._content_layout = content_layout
         content_layout.setContentsMargins(0, 0, 0, 0)
         content_layout.setSpacing(9)
 
         source_row = QHBoxLayout()
+        self._source_row = source_row
         source_row.setSpacing(6)
         source_label = QLabel("Sort")
+        self._source_label = source_label
         source_label.setToolTip(
             "Choose which images from the active browser become this session's queue."
         )
@@ -534,6 +585,7 @@ class QuickSortPanel(QDockWidget):
             self.source_combo.addItem(label, value)
         self.include_subfolders_check = QCheckBox("Include subfolders")
         self.include_videos_check = QCheckBox("Include videos")
+        self.include_videos_check.setToolTip("Include video files in the sorting queue")
         for checkbox in (
             self.include_subfolders_check,
             self.include_videos_check,
@@ -547,9 +599,10 @@ class QuickSortPanel(QDockWidget):
         self.include_videos_check.setText("Videos")
         source_row.addWidget(source_label)
         source_row.addWidget(self.source_combo, 1)
-        source_row.addWidget(self.include_subfolders_check)
-        source_row.addWidget(self.include_videos_check)
         content_layout.addLayout(source_row)
+        self._scope_flags = QHBoxLayout()
+        self._scope_flags.setSpacing(8)
+        content_layout.addLayout(self._scope_flags)
 
         destination_header = QHBoxLayout()
         destination_title = QLabel("DESTINATIONS")
@@ -574,16 +627,18 @@ class QuickSortPanel(QDockWidget):
             QSizePolicy.Policy.Fixed,
         )
         self.standard_keys_check.setToolTip(
-            "With no setup, pressing R sorts into folder R. Add a row below only "
-            "when a key should use a descriptive name or a different folder."
+            "Letters and digits sort into matching folders.\nAdd an override to use a different folder."
         )
         content_layout.addWidget(self.standard_keys_check)
         destination_columns = QHBoxLayout()
+        self._destination_columns = destination_columns
         destination_columns.setContentsMargins(29, 0, 48, 0)
         destination_columns.setSpacing(5)
         key_column = QLabel("KEY")
+        self._key_column = key_column
         key_column.setFixedWidth(52)
         destination_column = QLabel("DESTINATION")
+        self._destination_column = destination_column
         for label in (key_column, destination_column):
             label.setObjectName("quickSortColumnLabel")
         destination_columns.addWidget(key_column)
@@ -595,10 +650,13 @@ class QuickSortPanel(QDockWidget):
         )
         content_layout.addWidget(self.destination_host)
         self.add_destination_button = QPushButton("＋  Add destination override")
+        self.add_destination_button.setToolTip("Add a keyboard shortcut for a destination folder")
         self.add_destination_button.setObjectName("quickSortAddButton")
         destination_add_row = QHBoxLayout()
-        destination_add_row.addStretch(1)
         destination_add_row.addWidget(self.add_destination_button)
+        self.sort_destinations_button = self._sort_button(self.destination_host, "destinations")
+        destination_add_row.addWidget(self.sort_destinations_button)
+        destination_add_row.addStretch(1)
         content_layout.addLayout(destination_add_row)
 
         qualifier_card = QWidget()
@@ -627,15 +685,19 @@ class QuickSortPanel(QDockWidget):
         self._qualifier_form = qualifier_form
         qualifier_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.qualifier_name_edit = QLineEdit()
+        self.qualifier_name_edit.setToolTip("Name this group of qualifiers, such as Quality")
         self.qualifier_name_edit.setPlaceholderText("Quality")
         self.hierarchy_combo = QComboBox()
+        self.hierarchy_combo.setToolTip("Choose which folder comes first in the output path")
         self.hierarchy_combo.addItem("Destination / Qualifier", "destination_first")
         self.hierarchy_combo.addItem("Qualifier / Destination", "qualifier_first")
         self.missing_qualifier_combo = QComboBox()
+        self.missing_qualifier_combo.setToolTip("Choose what happens when you skip the qualifier key")
         self.missing_qualifier_combo.addItem("Require a qualifier", "require")
         self.missing_qualifier_combo.addItem("Use Unclassified", "unclassified")
         self.unclassified_label = QLabel("Unclassified folder")
         self.unclassified_folder_edit = QLineEdit("Unclassified")
+        self.unclassified_folder_edit.setToolTip("Folder used when no qualifier is selected")
         self.unclassified_folder_edit.setPlaceholderText("Unclassified")
         for field in (
             self.qualifier_name_edit,
@@ -667,10 +729,13 @@ class QuickSortPanel(QDockWidget):
         )
         qualifier_options_layout.addWidget(self.qualifier_host)
         self.add_qualifier_button = QPushButton("＋  Add qualifier")
+        self.add_qualifier_button.setToolTip("Add a qualifier shortcut to press before the destination key")
         self.add_qualifier_button.setObjectName("quickSortAddButton")
         qualifier_add_row = QHBoxLayout()
-        qualifier_add_row.addStretch(1)
         qualifier_add_row.addWidget(self.add_qualifier_button)
+        self.sort_qualifiers_button = self._sort_button(self.qualifier_host, "qualifiers")
+        qualifier_add_row.addWidget(self.sort_qualifiers_button)
+        qualifier_add_row.addStretch(1)
         qualifier_options_layout.addLayout(qualifier_add_row)
         qualifier_layout.addWidget(self.qualifier_options)
         content_layout.addWidget(qualifier_card)
@@ -689,6 +754,7 @@ class QuickSortPanel(QDockWidget):
             "Leave empty to create destination folders beside the images being sorted."
         )
         self.browse_destination_button = QPushButton("Browse…")
+        self.browse_destination_button.setToolTip("Choose the parent folder for sorted files")
         base_row.addWidget(base_label)
         base_row.addWidget(self.base_destination_edit, 1)
         base_row.addWidget(self.browse_destination_button)
@@ -729,7 +795,9 @@ class QuickSortPanel(QDockWidget):
         for label, value in self.COLLISION_OPTIONS:
             self.collision_combo.addItem(label, value)
         self.sidecars_check = QCheckBox("Move/copy captions and metadata sidecars")
+        self.sidecars_check.setToolTip("Sort caption and metadata files alongside their media")
         self.fullscreen_check = QCheckBox("Start in fullscreen")
+        self.fullscreen_check.setToolTip("Open the sorting session in fullscreen")
         for field in (self.operation_combo, self.collision_combo):
             field.setMinimumWidth(0)
             field.setSizePolicy(
@@ -766,6 +834,7 @@ class QuickSortPanel(QDockWidget):
         self.run_panel = QFrame()
         self.run_panel.setObjectName("quickSortRunPanel")
         run_layout = QVBoxLayout(self.run_panel)
+        self._run_layout = run_layout
         run_layout.setContentsMargins(10, 9, 10, 10)
         run_layout.setSpacing(7)
         status_row = QHBoxLayout()
@@ -786,6 +855,7 @@ class QuickSortPanel(QDockWidget):
         self.scope_notice = QFrame()
         self.scope_notice.setObjectName("quickSortScopeNotice")
         scope_notice_layout = QHBoxLayout(self.scope_notice)
+        self._notice_layout = scope_notice_layout
         scope_notice_layout.setContentsMargins(8, 6, 7, 6)
         scope_notice_layout.setSpacing(7)
         self.scope_notice_label = QLabel()
@@ -802,6 +872,7 @@ class QuickSortPanel(QDockWidget):
         self.scope_notice.hide()
         run_layout.addWidget(self.scope_notice)
         self.start_button = QPushButton("Start Quick Sort")
+        self.start_button.setToolTip("Start sorting the current queue with this profile")
         self.start_button.setObjectName("quickSortRunButton")
         run_layout.addWidget(self.start_button)
         root.addWidget(self.run_panel)
@@ -859,6 +930,36 @@ class QuickSortPanel(QDockWidget):
             for row in range(list_widget.count())
             if list_widget.itemWidget(list_widget.item(row)) is not None
         ]
+
+    @staticmethod
+    def _sort_button(host, noun):
+        button = QPushButton("A–Z")
+        button.setToolTip(f"Sort {noun} by name without changing shortcuts")
+        button.clicked.connect(host.sort_by_name)
+        return button
+
+    def refresh_density(self):
+        compact = active_application_skin() == "compact"
+        self._content_layout.setSpacing(5 if compact else 9)
+        self._run_layout.setContentsMargins(*((0, 4, 0, 0) if compact else (10, 9, 10, 10)))
+        self._run_layout.setSpacing(4 if compact else 7)
+        self._notice_layout.setContentsMargins(*((6, 3, 4, 3) if compact else (8, 6, 7, 6)))
+        self._source_label.setText("Images" if compact else "Sort")
+        for check in (self.include_subfolders_check, self.include_videos_check):
+            self._source_row.removeWidget(check)
+            self._scope_flags.removeWidget(check)
+            row = self._scope_flags if compact else self._source_row
+            row.addWidget(check)
+            check.setSizePolicy(QSizePolicy.Policy.Preferred if compact else QSizePolicy.Policy.Ignored,
+                                QSizePolicy.Policy.Fixed)
+        self._key_column.setFixedWidth(42 if compact else 52)
+        self._key_column.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._destination_columns.setContentsMargins(
+            28 + self.style().pixelMetric(QStyle.PixelMetric.PM_IndicatorWidth) if compact else 29,
+            0, 48, 0)
+        for host in (self.destination_host, self.qualifier_host):
+            host.refresh_height()
+        self._update_compact_visibility()
 
     def _cards_reordered(self, kind: str):
         cards = self._cards_in_list(
@@ -1847,7 +1948,7 @@ class QuickSortPanel(QDockWidget):
         self._ui_zoom = next_zoom
         settings.setValue("quick_sort_ui_zoom", next_zoom)
         self._apply_style()
-        self._update_compact_visibility()
+        self.refresh_density()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -1859,12 +1960,18 @@ class QuickSortPanel(QDockWidget):
         effective_width = self.width() / scale
         compact_width = effective_width < 360
         narrow = effective_width < 250
+        show_columns = active_application_skin() != "compact" or self.width() >= 256
+        self._key_column.setVisible(show_columns)
+        self._destination_column.setVisible(show_columns)
+        self.standard_keys_check.setText(
+            "Auto A-Z / 0-9" if narrow else "Use automatic A-Z / 0-9 folders"
+        )
         direction = QHBoxLayout.Direction.TopToBottom if narrow else QHBoxLayout.Direction.LeftToRight
         self._base_row.setDirection(direction)
         self._status_row.setDirection(direction)
         wrap = QFormLayout.RowWrapPolicy
         for form in (self._qualifier_form, self.advanced_frame.layout()):
-            form.setRowWrapPolicy(wrap.WrapAllRows if compact_width else wrap.WrapLongRows)
+            form.setRowWrapPolicy(wrap.WrapAllRows if effective_width < 420 else wrap.WrapLongRows)
         self.copy_profile_button.setText("…" if compact_width else "Copy")
         self.reset_progress_button.setText("Fresh" if compact_width else "Start fresh")
         self.destination_hint.setVisible(effective_width >= 500)

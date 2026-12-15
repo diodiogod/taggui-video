@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "taggui"))
 
 from PySide6.QtCore import QPoint, QPointF, QObject, Qt, Signal
 from PySide6.QtGui import QWheelEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 import widgets.quick_sort_panel as quick_sort_panel_module
@@ -188,6 +189,57 @@ def test_mapping_cards_fit_a_narrow_dock_and_keep_dynamic_zoom(monkeypatch, tmp_
         assert panel._ui_zoom == initial_zoom + 10
     finally:
         _dispose(window, panel)
+
+
+def test_alphabetical_sort_moves_complete_rows_and_keeps_manual_ordering(monkeypatch, tmp_path):
+    profile = _profile("Folders", "Z", "Zoo")
+    profile.destinations.append(QuickSortMapping("art", "A", "art", enabled=False))
+    profile.qualifiers = [QuickSortMapping(name, key, name) for name, key in (("Top", "1"), ("Fine", "2"))]
+    window, panel, _ = _make_panel(monkeypatch, tmp_path, [profile])
+    try:
+        for host, button in ((panel.destination_host, panel.sort_destinations_button),
+                             (panel.qualifier_host, panel.sort_qualifiers_button)):
+            before = [card.mapping() for card in panel._cards_in_list(host)]
+            button.click()
+            assert [card.mapping() for card in panel._cards_in_list(host)] == before[::-1]
+            assert host.model().moveRow(host.rootIndex(), 0, host.rootIndex(), 2)
+            assert [card.mapping() for card in panel._cards_in_list(host)] == before
+    finally:
+        _dispose(window, panel)
+
+
+def test_quick_tag_disabled_shortcut_survives_sort_drag_and_save(monkeypatch):
+    from widgets import quick_tag_panel
+    from utils.quick_tag import QuickTagMapping, QuickTagProfile
+
+    rows = [QuickTagMapping(key, key) for key in "ZAB"]
+    store = _Store([QuickTagProfile(name="Test", mappings=rows)])
+    monkeypatch.setattr(quick_tag_panel, "QuickTagProfileStore", lambda: store)
+    window = QMainWindow()
+    panel = quick_tag_panel.QuickTagPanel(window)
+    try:
+        panel.setFloating(True)
+        panel.resize(410, 650)
+        panel.show()
+        APP.processEvents()
+        table = panel.mapping_table
+        table.item(0, 1).setCheckState(Qt.CheckState.Unchecked)
+        panel.sort_mapping_button.click()
+        APP.processEvents()
+        assert [m.key for m in panel._mappings_from_ui()] == list("ABZ")
+        start = table.visualItemRect(table.item(0, 1)).center()
+        end = table.visualItemRect(table.item(2, 1)).bottomRight()
+        QTest.mousePress(table.viewport(), Qt.LeftButton, Qt.NoModifier, start)
+        QTest.mouseMove(table.viewport(), end)
+        QTest.mouseRelease(table.viewport(), Qt.LeftButton, Qt.NoModifier, end)
+        APP.processEvents()
+        assert panel._save_profiles()
+        saved = store.load()[0]
+        assert [m.id for m in saved.mappings] == [rows[i].id for i in (2, 0, 1)]
+        assert [m.key for m in saved.enabled_mappings()] == ["B", "A"]
+    finally:
+        panel._save_timer.stop()
+        dispose_widget(window)
 
 
 def test_qualifier_setup_is_visible_and_expands_from_its_switch(monkeypatch, tmp_path):

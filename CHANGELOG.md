@@ -5,6 +5,25 @@ All notable changes to TagGUI Video 1M are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.17] - 2026-12-15
+
+### Added
+
+- Quick Sort can sort destinations and qualifiers alphabetically without changing their shortcuts.
+- Quick Tag Review lets you disable individual shortcuts without deleting them.
+
+### Changed
+
+- Quick drops inside an expanded docking preview keep the displayed placement. Pause for 250 ms to switch targets. A blue pulse marks the new placement.
+- Folders opens to the left of the Image List by default, with room for its toolbar. You can still resize it freely.
+- Compact Quick Sort fits more mappings on screen. Quick Sort and Quick Tag Review now include more tooltips.
+
+### Fixed
+
+- Auto-Captioner, Auto-Markings, Quick Sort and Quick Tag Review now shrink or stack controls to fit narrow panels.
+- Quick Tag Review places rows correctly when dragging down and preserves disabled shortcuts when sorting and saving.
+- Floating Quick Tag Review and both Image Lists now use standard window borders for easier resizing. The Image Lists retain a thin strip below the title bar for collapsing filters.
+
 ## [1.8.16] - 2026-12-15
 
 ### Changed

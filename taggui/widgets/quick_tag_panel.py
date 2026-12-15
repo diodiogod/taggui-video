@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QLayout,
     QMessageBox,
     QPushButton,
-    QStyle,
     QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
@@ -31,7 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from widgets.dock_header import DockHeader, MIN_PANEL_WIDTH
+from widgets.dock_header import MIN_PANEL_WIDTH
 from widgets.quick_sort_panel import QuickSortKeyButton
 from skins.application import set_skin_stylesheet
 
@@ -122,19 +121,18 @@ class _QuickTagMappingTable(QTableWidget):
                 target += 1
         else:
             target = self.rowCount()
-        if target > source:
-            target -= 1
-        if target == source:
+        # Qt expects the insertion boundary in the original row order.
+        if target in (source, source + 1):
             return
         if self.model().moveRows(QModelIndex(), source, 1, QModelIndex(), target):
-            self.setCurrentCell(target, 0)
+            self.setCurrentCell(target - 1 if target > source else target, 0)
             self._queue_reorder_notification()
 
     def _queue_reorder_notification(self):
         if self._reorder_notification_pending:
             return
         self._reorder_notification_pending = True
-        QTimer.singleShot(0, self._emit_reorder_notification)
+        QTimer.singleShot(0, self, self._emit_reorder_notification)
 
     def _emit_reorder_notification(self):
         self._reorder_notification_pending = False
@@ -158,7 +156,6 @@ class QuickTagPanel(QDockWidget):
         self.setAllowedAreas(Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea)
         self.setMinimumSize(0, 0)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
-        self._build_title_bar()
         self.controller = None
         self.store = QuickTagProfileStore()
         self.profiles: list[QuickTagProfile] = []
@@ -175,40 +172,6 @@ class QuickTagPanel(QDockWidget):
         self._build_ui()
         self._apply_style()
         self._load_profiles()
-
-    def _build_title_bar(self):
-        title_widget = DockHeader()
-        self._title_widget = title_widget
-        title_layout = title_widget.controls
-        title = QPushButton("Quick Tag Review")
-        title.setObjectName("quickTagDockTitle")
-        title.setFlat(True)
-        title.setCursor(Qt.CursorShape.ArrowCursor)
-        title.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        float_button = QPushButton()
-        float_button.setObjectName("quickTagDockButton")
-        float_button.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarNormalButton)
-        )
-        float_button.setFlat(True)
-        float_button.setMaximumSize(16, 16)
-        float_button.setToolTip("Float or dock this panel")
-        float_button.clicked.connect(lambda: self.setFloating(not self.isFloating()))
-        close_button = QPushButton()
-        close_button.setObjectName("quickTagDockButton")
-        close_button.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarCloseButton)
-        )
-        close_button.setFlat(True)
-        close_button.setMaximumSize(16, 16)
-        close_button.setToolTip("Close this panel")
-        close_button.clicked.connect(self.close)
-        title_layout.addWidget(title)
-        title_layout.addStretch(1)
-        title_widget.layout().addWidget(float_button)
-        title_widget.layout().addWidget(close_button)
-        self.header_actions = {'float': float_button, 'close': close_button}
-        self.setTitleBarWidget(title_widget)
 
     def _build_ui(self):
         root = QWidget(self)
@@ -235,6 +198,9 @@ class QuickTagPanel(QDockWidget):
         self.add_profile_button = QPushButton("+")
         self.copy_profile_button = QPushButton("Copy")
         self.delete_profile_button = QPushButton("×")
+        self.add_profile_button.setToolTip("Create a new profile")
+        self.copy_profile_button.setToolTip("Duplicate this profile")
+        self.delete_profile_button.setToolTip("Delete this profile")
         self.add_profile_button.setMinimumWidth(28)
         self.copy_profile_button.setMinimumWidth(48)
         self.delete_profile_button.setMinimumWidth(28)
@@ -253,6 +219,7 @@ class QuickTagPanel(QDockWidget):
         source_row.setSpacing(6)
         source_label = QLabel("Images")
         self.source_combo = QComboBox()
+        self.source_combo.setToolTip("Choose which media to review from the active browser")
         for label, value in self.SOURCE_OPTIONS:
             self.source_combo.addItem(label, value)
         self.source_combo.setMinimumWidth(0)
@@ -328,6 +295,7 @@ class QuickTagPanel(QDockWidget):
 
         controls_toggle = QToolButton()
         controls_toggle.setText("Keyboard controls")
+        controls_toggle.setToolTip("Show or hide the review shortcuts")
         controls_toggle.setCheckable(True)
         controls_toggle.setChecked(False)
         controls_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -339,6 +307,10 @@ class QuickTagPanel(QDockWidget):
         self.insert_edit = QLineEdit("Shift+Tab")
         self.remove_edit = QLineEdit("Backspace")
         self.advance_edit = QLineEdit("Space")
+        self.refine_edit.setToolTip("Shortcut to refine the previous tag")
+        self.insert_edit.setToolTip("Shortcut to insert a tag")
+        self.remove_edit.setToolTip("Shortcut to remove a tag")
+        self.advance_edit.setToolTip("Shortcut to save and advance to the next item")
         controls_form.addRow("Refine previous", self.refine_edit)
         controls_form.addRow("Insert tag", self.insert_edit)
         controls_form.addRow("Remove tag", self.remove_edit)
@@ -348,12 +320,14 @@ class QuickTagPanel(QDockWidget):
         controls_toggle.toggled.connect(lambda checked: (controls_toggle.setArrowType(Qt.ArrowType.DownArrow if checked else Qt.ArrowType.RightArrow), self.controls_frame.setVisible(checked)))
 
         self.fullscreen_check = QCheckBox("Start in fullscreen")
+        self.fullscreen_check.setToolTip("Open the review session in fullscreen")
         layout.addWidget(self.fullscreen_check)
         self.summary_label = QLabel("Add at least one tag shortcut")
         self.summary_label.setObjectName("quickSortRunSummary")
         self.summary_label.setWordWrap(True)
         layout.addWidget(self.summary_label)
         self.start_button = QPushButton("Start Quick Tag Review")
+        self.start_button.setToolTip("Start reviewing the chosen media with this profile")
         self.start_button.setObjectName("quickSortRunButton")
         layout.addWidget(self.start_button)
         self.setWidget(root)
@@ -385,26 +359,6 @@ class QuickTagPanel(QDockWidget):
             QWidget#quickTagRoot, QTableWidget { background: #303030; }
             QLabel#quickTagSectionTitle { color: #E0E0E0; font-weight: 700; }
             QLabel#quickTagMutedLabel { color: #9E9E9E; font-size: 10px; }
-            QPushButton#quickTagDockTitle {
-                padding: 0 2px;
-                border: none;
-                background: transparent;
-                color: #E0E0E0;
-                font-family: "Segoe UI", Arial, sans-serif;
-                font-size: 14px;
-                font-weight: 700;
-                min-height: 20px;
-                text-align: left;
-            }
-            QPushButton#quickTagDockTitle:hover { background: transparent; }
-            QPushButton#quickTagDockButton {
-                padding: 0;
-                border: none;
-                background: transparent;
-                max-width: 16px;
-                max-height: 16px;
-            }
-            QPushButton#quickTagDockButton:hover { background: #303030; }
             QTableWidget { border: 1px solid #4A4A4A; gridline-color: #4A4A4A; }
             QTableWidget::item { padding: 4px; }
             QTableWidget::item:selected { background: #3B4F66; }
@@ -547,6 +501,8 @@ class QuickTagPanel(QDockWidget):
         self.mapping_table.setCellWidget(row, 0, key_button)
         tag_item = QTableWidgetItem(mapping.tag)
         tag_item.setData(Qt.ItemDataRole.UserRole, mapping.id)
+        tag_item.setCheckState(Qt.CheckState.Checked if mapping.enabled else Qt.CheckState.Unchecked)
+        tag_item.setToolTip("Check to enable this shortcut. Drag to reorder, or double-click to edit the tag.")
         self.mapping_table.setItem(row, 1, tag_item)
         color_button = QPushButton()
         color_button.setObjectName("quickTagColorButton")
@@ -568,26 +524,8 @@ class QuickTagPanel(QDockWidget):
 
     def _sort_mappings_alphabetically(self):
         """Apply an explicit A–Z order without changing shortcut assignments."""
-        mappings: list[QuickTagMapping] = []
-        for row in range(self.mapping_table.rowCount()):
-            key_button = self.mapping_table.cellWidget(row, 0)
-            tag_item = self.mapping_table.item(row, 1)
-            color_button = self.mapping_table.cellWidget(row, 2)
-            if tag_item is None:
-                continue
-            mappings.append(
-                QuickTagMapping(
-                    id=str(tag_item.data(Qt.ItemDataRole.UserRole) or new_quick_tag_id("tag")),
-                    key=key_button.key if isinstance(key_button, QuickSortKeyButton) else "",
-                    tag=tag_item.text().strip(),
-                    color=str(
-                        color_button.property("quick_tag_color")
-                        if isinstance(color_button, QPushButton)
-                        else "#62E7D8"
-                    ),
-                )
-            )
-        mappings.sort(key=lambda mapping: mapping.tag.casefold())
+        mappings = self._mappings_from_ui()
+        mappings.sort(key=lambda mapping: mapping.tag.strip().casefold())
         self._populate_table(mappings)
         self._schedule_save()
 
@@ -612,10 +550,7 @@ class QuickTagPanel(QDockWidget):
         self._refresh_color_button(button)
         self._schedule_save()
 
-    def _profile_from_ui(self) -> QuickTagProfile:
-        current = self._current_profile()
-        if current is None:
-            raise QuickTagValidationError("No Quick Tag profile is selected.")
+    def _mappings_from_ui(self) -> list[QuickTagMapping]:
         mappings = []
         for row in range(self.mapping_table.rowCount()):
             key_button = self.mapping_table.cellWidget(row, 0)
@@ -630,7 +565,17 @@ class QuickTagPanel(QDockWidget):
                 else "#62E7D8"
             )
             mapping_id = str(tag_item.data(Qt.ItemDataRole.UserRole) or new_quick_tag_id("tag"))
-            mappings.append(QuickTagMapping(id=mapping_id, key=key, tag=tag_item.text(), color=color))
+            mappings.append(QuickTagMapping(
+                id=mapping_id, key=key, tag=tag_item.text(), color=color,
+                enabled=tag_item.checkState() == Qt.CheckState.Checked,
+            ))
+        return mappings
+
+    def _profile_from_ui(self) -> QuickTagProfile:
+        current = self._current_profile()
+        if current is None:
+            raise QuickTagValidationError("No Quick Tag profile is selected.")
+        mappings = self._mappings_from_ui()
         profile = QuickTagProfile(
             id=current.id,
             # currentIndexChanged fires after the combo's visible text has
@@ -801,7 +746,7 @@ class QuickTagPanel(QDockWidget):
         try:
             profile = self._profile_from_ui()
             if not profile.enabled_mappings():
-                raise QuickTagValidationError("Add at least one tag shortcut")
+                raise QuickTagValidationError("Add or enable at least one tag shortcut")
             context = self.controller.sort_controller.resolve_browser_context()
             model = context.get("model")
             directory = getattr(model, "_directory_path", None)

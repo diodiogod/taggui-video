@@ -99,20 +99,17 @@ class ControlsToggleStrip(QFrame):
         variant: str = 'top',
         title: str = 'Images',
         toggle_tooltip: str = 'Click to show or hide image list controls',
-        floating_tooltip: str = 'Drag to dock or move this panel',
         close_tooltip: str = 'Close this panel',
     ):
         super().__init__(parent)
         self._height_setting_key = str(height_setting_key or 'image_list_title_strip_height')
         self._variant = 'footer' if str(variant).lower() == 'footer' else 'top'
         self._toggle_tooltip = str(toggle_tooltip or '')
-        self._floating_tooltip = str(floating_tooltip or '')
         self._close_tooltip = str(close_tooltip or '')
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self._press_pos = None
         self._dragging = False
-        self._floating_mode = False
         self._activity_active = False
         self._activity_message = ''
         self._title_text = str(title or 'Images')
@@ -143,7 +140,7 @@ class ControlsToggleStrip(QFrame):
                 type=int,
             )
         )
-        self.set_floating_mode(False)
+        self.setToolTip(self._toggle_tooltip)
 
     def set_title(self, title: str):
         self._title_text = str(title or 'Images')
@@ -159,7 +156,8 @@ class ControlsToggleStrip(QFrame):
             self.setToolTip(tooltip)
             self._apply_activity_style()
             return
-        self.set_floating_mode(self._floating_mode)
+        self.setToolTip(self._toggle_tooltip)
+        self._apply_compact_style()
 
     def _apply_activity_style(self):
         if self._variant == 'footer':
@@ -268,44 +266,10 @@ class ControlsToggleStrip(QFrame):
             """
         )
 
-    def _apply_floating_style(self):
-        if self._activity_active:
-            self._apply_activity_style()
-            return
-        self.setStyleSheet(
-            """
-            QFrame {
-                border: none;
-                background: palette(window);
-            }
-            QLabel {
-                color: palette(text);
-                font-size: 16px;
-            }
-            QToolButton {
-                border: none;
-                color: palette(mid);
-                padding: 0px;
-                margin: 0px;
-                font-size: 18px;
-            }
-            QToolButton:hover {
-                color: palette(text);
-                background: palette(alternate-base);
-            }
-            """
-        )
-
-    def _dock_widget(self):
-        widget = self.parentWidget()
-        while widget is not None and not isinstance(widget, QDockWidget):
-            widget = widget.parentWidget()
-        return widget
-
     def sizeHint(self):
         hint = super().sizeHint()
         # QDockWidget reserves the title's hint even when the strip is fixed shorter.
-        if self._variant == 'top' and not self._floating_mode and active_application_skin() == 'compact':
+        if self._variant == 'top' and active_application_skin() == 'compact':
             hint.setHeight(min(hint.height(), self.maximumHeight()))
         return hint
 
@@ -320,38 +284,11 @@ class ControlsToggleStrip(QFrame):
                 )),
             ),
         )
-        if self._floating_mode:
-            return
         self.setFixedHeight(height)
         self.setMinimumHeight(height)
         self.setMaximumHeight(height)
         button_size = max(4, min(24, height - 1))
         self.close_button.setFixedSize(button_size, button_size)
-
-    def set_floating_mode(self, floating: bool):
-        self._floating_mode = bool(floating)
-        if self._floating_mode:
-            height = 32
-            self.setFixedHeight(height)
-            self.setMinimumHeight(height)
-            self.setMaximumHeight(height)
-            self.close_button.setFixedSize(28, 28)
-            self.title_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-            self.setToolTip(self._floating_tooltip)
-            self._apply_floating_style()
-            return
-
-        self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setToolTip(self._toggle_tooltip)
-        self._apply_compact_style()
-        self.set_strip_height(settings.value(
-            self._height_setting_key,
-            defaultValue=DEFAULT_SETTINGS.get(
-                self._height_setting_key,
-                DEFAULT_SETTINGS['image_list_title_strip_height'],
-            ),
-            type=int,
-        ))
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -669,7 +606,6 @@ class ImageList(QDockWidget):
             variant='footer',
             title='Status',
             toggle_tooltip='Click to show or hide thumbnail controls',
-            floating_tooltip='Thumbnail controls stay docked here',
             close_tooltip='Close this panel',
         )
         self.footer_toggle_strip.clicked.connect(self.toggle_footer_collapsed)
@@ -795,6 +731,7 @@ class ImageList(QDockWidget):
         content.setMinimumWidth(0)
         content.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         layout = QVBoxLayout(content)
+        self._browser_layout = layout
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(self.controls_container)
@@ -940,8 +877,37 @@ class ImageList(QDockWidget):
         self.set_controls_collapsed(bool(collapsed), persist=False)
 
     def _sync_title_bar_widget_for_float_state(self, floating: bool):
-        self.controls_toggle_strip.set_floating_mode(bool(floating))
-        self.setTitleBarWidget(self.controls_toggle_strip)
+        if floating:
+            QTimer.singleShot(0, self, self._sync_title_bar)
+        else:
+            self._sync_title_bar()
+
+    @Slot(QDockWidget)
+    def finish_title_bar_drag(self, dock):
+        if dock is self:
+            self._sync_title_bar()
+
+    def _sync_title_bar(self):
+        strip = self.controls_toggle_strip
+        if self.isFloating() and self.titleBarWidget() is strip:
+            # Changing the frame during a drag interrupts Qt's docking gesture.
+            controller = getattr(self.parentWidget(), '_dock_drag', None)
+            if controller and controller.drag and controller.drag.dock is self:
+                return
+            self.setTitleBarWidget(None)
+            self._browser_layout.insertWidget(0, strip)
+            strip.title_label.hide()
+            strip.close_button.hide()
+            strip.show()
+            handle = self.windowHandle()
+            if handle is not None and QApplication.platformName() == 'windows':
+                QApplication.sendEvent(handle, QEvent(QEvent.Type.ApplicationPaletteChange))
+        elif not self.isFloating() and self.titleBarWidget() is None:
+            self._browser_layout.removeWidget(strip)
+            self.setTitleBarWidget(strip)
+            strip.title_label.show()
+            strip.close_button.show()
+            strip.show()
 
     def add_controls_widget(self, widget: QWidget, stretch: int = 0):
         """Add a widget to the existing image-list controls row."""
