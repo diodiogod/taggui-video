@@ -6,7 +6,7 @@ from copy import deepcopy
 from pathlib import Path
 from weakref import WeakSet
 
-from skins.application import set_skin_stylesheet
+from skins.application import set_panel_layout, set_skin_stylesheet
 from utils.latest_task import LatestTask
 from utils.quick_sort_count import count_quick_sort_requests
 
@@ -466,8 +466,7 @@ class QuickSortPanel(QDockWidget):
             QSizePolicy.Policy.Ignored,
         )
         root = QVBoxLayout(root_widget)
-        root.setContentsMargins(10, 10, 10, 10)
-        root.setSpacing(9)
+        set_panel_layout(root, (10, 10, 10, 10), 9)
 
         profile_row = QHBoxLayout()
         profile_row.setSpacing(6)

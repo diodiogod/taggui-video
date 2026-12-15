@@ -3,7 +3,8 @@ from PyInstaller.utils.hooks import collect_data_files
 import os
 
 datas = [('clip-vit-base-patch32', 'clip-vit-base-patch32'),
-         ('images/icon.ico', 'images')]
+         ('images/icon.ico', 'images'),
+         ('taggui/assets/compact', 'assets/compact')]
 datas += collect_data_files('xformers')
 
 # Optional bundled mpv runtime files (for experimental mpv backend).

@@ -36,7 +36,7 @@ from auto_captioning.models_list import (
 )
 from models.image_batch import ImageBatchItem
 from models.image_list_model import ImageListModel
-from skins.application import set_skin_stylesheet
+from skins.application import set_panel_layout, set_skin_stylesheet
 from utils.big_widgets import TallPushButton
 from utils.prompt_history import get_prompt_history
 from utils.field_history import get_field_history
@@ -50,7 +50,7 @@ from utils.settings import (
     normalize_auto_captioner_layout_mode,
     persist_auto_captioner_layout_mode,
 )
-from utils.settings_widgets import (FocusedScrollSettingsComboBox,
+from utils.settings_widgets import (FocusedScrollSettingsComboBox, ModelSelectorComboBox,
                                     FocusedScrollSettingsDoubleSpinBox,
                                     FocusedScrollSettingsSpinBox,
                                     SettingsBigCheckBox, SettingsLineEdit,
@@ -305,7 +305,7 @@ class ClickableLabel(QLabel):
         super().mouseReleaseEvent(event)
 
 
-class ModelAvailabilityComboBox(FocusedScrollSettingsComboBox):
+class ModelAvailabilityComboBox(ModelSelectorComboBox):
     availability_requested = Signal()
 
     def showPopup(self):
@@ -2138,8 +2138,7 @@ class AutoCaptioner(QDockWidget):
             )
             root_layout = QVBoxLayout(root_page)
             root_page.setObjectName('autoCaptionerRootPage')
-            root_layout.setContentsMargins(8, 8, 8, 8)
-            root_layout.setSpacing(8)
+            set_panel_layout(root_layout, (8, 8, 8, 8), 8)
             compact_content_scroll = QScrollArea()
             compact_content_scroll.setObjectName('autoCaptionerCompactContentScroll')
             compact_content_scroll.setWidgetResizable(True)
@@ -2162,6 +2161,7 @@ class AutoCaptioner(QDockWidget):
         else:
             root_page = QWidget()
             root_layout = QVBoxLayout(root_page)
+            set_panel_layout(root_layout, (-1, -1, -1, -1), -1)
             root_layout.addWidget(self.start_cancel_button)
             root_layout.addWidget(self.progress_bar)
             root_layout.addWidget(self.status_label)

@@ -2,6 +2,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QLineEdit,
                                QPlainTextEdit, QSlider, QSpinBox)
 
+from skins.application import active_application_skin
 from utils.big_widgets import BigCheckBox
 from utils.focused_scroll_mixin import FocusedScrollMixin
 from utils.settings import DEFAULT_SETTINGS, settings
@@ -47,6 +48,15 @@ class SettingsComboBox(QComboBox):
 
 class FocusedScrollSettingsComboBox(FocusedScrollMixin, SettingsComboBox):
     pass
+
+
+class ModelSelectorComboBox(FocusedScrollSettingsComboBox):
+    def minimumSizeHint(self):
+        size = super().minimumSizeHint()
+        if active_application_skin() == 'compact':
+            # Reserve room for adjacent actions even when model names are long.
+            size.setWidth(min(size.width(), 90))
+        return size
 
 
 class SettingsSlider(QSlider):

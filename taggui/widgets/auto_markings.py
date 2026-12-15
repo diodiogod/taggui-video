@@ -20,7 +20,7 @@ from utils.auto_marking_preferences import (
     save_saved_class_values,
 )
 from models.image_list_model import ImageListModel
-from skins.application import set_skin_stylesheet
+from skins.application import set_panel_layout, set_skin_stylesheet
 from utils.utils import pluralize
 from utils.big_widgets import TallPushButton
 from utils.settings import settings, DEFAULT_SETTINGS
@@ -33,7 +33,7 @@ from utils.marking_model_security import (
     resolve_marking_model_value,
 )
 from auto_marking.model_cache import get_cached_model_classes
-from utils.settings_widgets import (FocusedScrollSettingsComboBox,
+from utils.settings_widgets import (ModelSelectorComboBox,
                                     FocusedScrollSettingsDoubleSpinBox,
                                     FocusedScrollSettingsSpinBox,
                                     SettingsBigCheckBox)
@@ -51,7 +51,7 @@ class CompressibleScrollArea(QScrollArea):
         return QSize(0, 0)
 
 
-class MarkingModelComboBox(FocusedScrollSettingsComboBox):
+class MarkingModelComboBox(ModelSelectorComboBox):
     models_requested = Signal()
 
     _SORT_LABELS = {
@@ -895,8 +895,7 @@ class AutoMarkings(QDockWidget):
     def _apply_ui_zoom(self):
         scale = self.ui_zoom / 100.0
         margin = max(4, round(8 * scale))
-        self.root_layout.setContentsMargins(margin, margin, margin, margin)
-        self.root_layout.setSpacing(max(4, round(8 * scale)))
+        set_panel_layout(self.root_layout, (margin,) * 4, margin, scale=scale)
         self.run_layout.setContentsMargins(
             0, max(4, round(8 * scale)), 0, 0
         )

@@ -769,6 +769,7 @@ class ImageTagsEditor(QDockWidget):
         # Grammar check button (hidden by default, shown in descriptive mode)
         self.grammar_check_button = QPushButton('✓')
         self.grammar_check_button.setToolTip('Check Grammar')
+        self.grammar_check_button.setAccessibleName('Check Grammar')
         self.grammar_check_button.setMaximumSize(24, 20)
         self.grammar_check_button.setFlat(True)
         self.grammar_check_button.setStyleSheet("""
@@ -824,6 +825,8 @@ class ImageTagsEditor(QDockWidget):
 
         # Create float and close buttons
         float_button = QPushButton()
+        float_button.setToolTip('Float or dock this panel')
+        float_button.setAccessibleName('Float or dock this panel')
         float_button.setProperty('skinRole', 'dock-action')
         float_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarNormalButton))
         float_button.setFlat(True)
@@ -831,6 +834,8 @@ class ImageTagsEditor(QDockWidget):
         float_button.clicked.connect(lambda: self.setFloating(not self.isFloating()))
 
         close_button = QPushButton()
+        close_button.setToolTip('Close this panel')
+        close_button.setAccessibleName('Close this panel')
         close_button.setProperty('skinRole', 'dock-action')
         close_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarCloseButton))
         close_button.setFlat(True)
@@ -846,6 +851,12 @@ class ImageTagsEditor(QDockWidget):
         title_layout.addWidget(self.text_transform_button)
         title_layout.addWidget(float_button)
         title_layout.addWidget(close_button)
+        self.header_actions = {
+            'grammar': self.grammar_check_button,
+            'transform': self.text_transform_button,
+            'float': float_button,
+            'close': close_button,
+        }
 
         self.setTitleBarWidget(title_widget)
 

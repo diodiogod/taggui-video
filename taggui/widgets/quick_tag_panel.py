@@ -209,6 +209,7 @@ class QuickTagPanel(QDockWidget):
         title_layout.addStretch(1)
         title_layout.addWidget(float_button)
         title_layout.addWidget(close_button)
+        self.header_actions = {'float': float_button, 'close': close_button}
         self.setTitleBarWidget(title_widget)
 
     def _build_ui(self):

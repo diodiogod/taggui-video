@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QDockWidget,
 )
 
+from skins.application import set_panel_layout
 from utils.image_index_db import ImageIndexDB
 from utils.latest_task import LatestTask
 from utils.folder_snapshot import collect_folder_snapshot
@@ -236,8 +237,7 @@ class FolderTreePanel(QDockWidget):
         root.setMinimumWidth(0)
         root.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(5)
+        set_panel_layout(layout, (6, 6, 6, 6), 5)
 
         actions = QHBoxLayout()
         actions.setSpacing(4)

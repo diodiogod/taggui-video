@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox,
 
 from models.proxy_tag_counter_model import ProxyTagCounterModel
 from models.tag_counter_model import TagCounterModel
-from skins.application import panel_zoom_scale, set_skin_stylesheet
+from skins.application import active_application_skin, panel_zoom_scale, set_panel_layout, set_skin_stylesheet
 from utils.big_widgets import TallPushButton
 from utils.enums import AllTagsSortBy, SortOrder
 from utils.settings import settings
@@ -24,6 +24,16 @@ from utils.utils import get_confirmation_dialog_reply, list_with_and, pluralize
 
 def _single_line_text(text: str) -> str:
     return ' '.join(str(text).split())
+
+
+def _control_label(combo, prefix, width, suffix=''):
+    value = combo.currentText()
+    label = f'{prefix}: {value}{suffix}'
+    metrics = combo.fontMetrics()
+    if active_application_skin() != 'compact' or metrics.horizontalAdvance(label) <= width:
+        return label
+    available = max(0, width - metrics.horizontalAdvance(suffix))
+    return metrics.elidedText(value, Qt.TextElideMode.ElideRight, available) + suffix
 
 
 class FilterLineEdit(QLineEdit):
@@ -70,7 +80,7 @@ class PrefixedSettingsComboBox(SettingsComboBox):
         painter.drawText(
             text_rect,
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-            f'{self.prefix}: {self.currentText()}',
+            _control_label(self, self.prefix, text_rect.width()),
         )
         if not self.arrow_icon.isNull():
             pixmap = self.arrow_icon.pixmap(12, 12)
@@ -170,7 +180,7 @@ class SortByOrderComboBox(QComboBox):
         painter.drawText(
             text_rect,
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-            f'Sort by: {self.currentText()} {order_suffix}',
+            _control_label(self, 'Sort by', text_rect.width(), f' {order_suffix}'),
         )
         if not self.arrow_icon.isNull():
             pixmap = self.arrow_icon.pixmap(12, 12)
@@ -499,8 +509,7 @@ class AllTagsEditor(QDockWidget):
         container = QWidget()
         container.setObjectName('allTagsRoot')
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(8, 6, 8, 8)
-        layout.setSpacing(8)
+        set_panel_layout(layout, (8, 6, 8, 8), 8)
         list_container = QWidget()
         list_container.setObjectName('allTagsListContainer')
         list_layout = QVBoxLayout(list_container)

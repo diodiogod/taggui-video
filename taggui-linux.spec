@@ -3,7 +3,8 @@ from PyInstaller.utils.hooks import collect_data_files
 import os
 
 datas = [('clip-vit-base-patch32', 'clip-vit-base-patch32'),
-         ('images/icon.ico', 'images')]
+         ('images/icon.ico', 'images'),
+         ('taggui/assets/compact', 'assets/compact')]
 datas += [('/usr/include/python3.12', 'include/python3.12')]
 datas += collect_data_files('triton')
 datas += collect_data_files('xformers')

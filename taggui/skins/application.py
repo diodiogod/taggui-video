@@ -9,7 +9,7 @@ from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QApplication, QDockWidget, QTabBar, QWidget
 from shiboken6 import isValid
 
-from .compact_application import compact_stylesheet
+from .compact_application import CompactDockButtons, CompactWindowStyle, apply_compact_header, compact_stylesheet
 
 
 @dataclass(frozen=True)
@@ -85,6 +85,23 @@ def active_application_skin():
     return skin_id if skin_id in APPLICATION_SKINS else 'original'
 
 
+def set_panel_layout(layout, margins, spacing, *, scale=1.0, compact_margins=(8, 4, 8, 6)):
+    """Remember the panel's own spacing, including changes made by its zoom controls."""
+    widget = layout.parentWidget()
+    widget._panel_layout_metrics = (margins, spacing, scale, compact_margins)
+    _apply_panel_layout(widget, active_application_skin())
+
+
+def _apply_panel_layout(widget, skin_id):
+    margins, spacing, scale, compact_margins = widget._panel_layout_metrics
+    if skin_id == 'compact':
+        margins = tuple(round(value * scale) for value in compact_margins)
+        compact_spacing = max(4, round(6 * scale))
+        spacing = compact_spacing if spacing < 0 else min(spacing, compact_spacing)
+    widget.layout().setContentsMargins(*margins)
+    widget.layout().setSpacing(spacing)
+
+
 def set_skin_stylesheet(widget, original, surface='panel', *, scale=1.0):
     """Keep a panel's current original style alongside its skin layer."""
     widget._application_skin_style = (original, surface, scale)
@@ -134,6 +151,9 @@ class ApplicationSkinController(QObject):
         self.window = window
         self.settings = settings
         self.current_id = None
+        self._compact_style = None
+        self._dock_buttons = CompactDockButtons(self)
+        self.changed.connect(self._refresh_headers)
         settings.change.connect(self._setting_changed)
         for dock in window.findChildren(QDockWidget, options=Qt.FindChildOption.FindDirectChildrenOnly):
             self.prepare_dock(dock)
@@ -152,6 +172,8 @@ class ApplicationSkinController(QObject):
             body._original_skin_background = body.testAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         if not hasattr(dock, '_application_skin_style'):
             dock._application_skin_style = (dock.styleSheet(), None, 1.0)
+        if hasattr(dock, 'header_actions'):
+            dock.topLevelChanged.connect(self._header_state_changed)
         if self.current_id is not None:
             _apply_stylesheet(dock, APPLICATION_SKINS[self.current_id])
 
@@ -159,6 +181,18 @@ class ApplicationSkinController(QObject):
     def _prepare_dock_tabs(tabs):
         if not hasattr(tabs, '_application_skin_style'):
             set_skin_stylesheet(tabs, tabs.styleSheet(), 'dock-tabs')
+
+    @Slot(bool)
+    def _header_state_changed(self, floating):
+        apply_compact_header(self.sender(), self.current_id == 'compact', floating)
+
+    @Slot(str)
+    def _refresh_headers(self, skin_id):
+        for dock in self.window.findChildren(QDockWidget):
+            if hasattr(dock, 'header_actions'):
+                apply_compact_header(dock, skin_id == 'compact', dock.isFloating())
+            if dock.property('skinNativeDockTitle') or hasattr(dock, 'header_actions'):
+                self._dock_buttons.apply(dock, skin_id == 'compact')
 
     def eventFilter(self, obj, event):
         if obj is self.window:
@@ -186,6 +220,14 @@ class ApplicationSkinController(QObject):
         if skin_id == self.current_id:
             return
         self.current_id = skin_id
+        if skin_id == 'compact':
+            if self._compact_style is None:
+                # QProxyStyle takes ownership of its base. Give it a private copy.
+                self._compact_style = CompactWindowStyle(self.window.style().name())
+                self._compact_style.setParent(self)
+            self.window.setStyle(self._compact_style)
+        elif self._compact_style is not None:
+            self.window.setStyle(None)
         QApplication.instance().setProperty(_APP_PROPERTY, skin_id)
         self._refresh_styles()
         self.changed.emit(skin_id)
@@ -197,5 +239,9 @@ class ApplicationSkinController(QObject):
     def refresh_subtree(self, root):
         skin = APPLICATION_SKINS[self.current_id]
         for widget in (root, *root.findChildren(QWidget)):
-            if isValid(widget) and hasattr(widget, '_application_skin_style'):
+            if not isValid(widget):
+                continue
+            if hasattr(widget, '_panel_layout_metrics'):
+                _apply_panel_layout(widget, self.current_id)
+            if hasattr(widget, '_application_skin_style'):
                 _apply_stylesheet(widget, skin)

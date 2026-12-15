@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from skins.application import set_skin_stylesheet
+from skins.application import set_panel_layout, set_skin_stylesheet
 from utils.ideogram_caption import (
     IdeogramCaption,
     IdeogramCaptionError,
@@ -810,8 +810,7 @@ class IdeogramCaptionEditor(QDockWidget):
         scale = self.ui_zoom / 100.0
         margin = max(4, round(8 * scale))
         spacing = max(4, round(8 * scale))
-        self.root_layout.setContentsMargins(margin, margin, margin, margin)
-        self.root_layout.setSpacing(spacing)
+        set_panel_layout(self.root_layout, (margin,) * 4, spacing, scale=scale)
         self.file_layout.setSpacing(max(3, round(6 * scale)))
         self.controls_layout.setSpacing(max(3, round(6 * scale)))
         self.content_layout.setSpacing(spacing)

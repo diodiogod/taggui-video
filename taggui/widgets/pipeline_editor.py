@@ -56,7 +56,7 @@ from PySide6.QtWidgets import (
 
 from controllers.pipeline_runner import PipelineRunner
 from models.image_batch import ImageBatchItem
-from skins.application import set_skin_stylesheet
+from skins.application import set_panel_layout, set_skin_stylesheet
 from auto_captioning.models_list import MODELS
 from widgets.auto_markings import MarkingModelComboBox
 from utils.auto_marking_preferences import saved_class_labels_for_model
@@ -1628,17 +1628,11 @@ class PipelineEditor(QDockWidget):
 
     def _apply_ui_zoom(self):
         scale = self.ui_zoom / 100.0
-        self.root_layout.setContentsMargins(*(
-            max(4, round(10 * scale)),
-        ) * 4)
-        self.root_layout.setSpacing(max(4, round(10 * scale)))
-        self.hero_layout.setContentsMargins(
-            max(6, round(13 * scale)),
-            max(5, round(11 * scale)),
-            max(6, round(13 * scale)),
-            max(5, round(11 * scale)),
-        )
-        self.hero_layout.setSpacing(max(2, round(5 * scale)))
+        margin = max(4, round(10 * scale))
+        set_panel_layout(self.root_layout, (margin,) * 4, margin, scale=scale)
+        inset = (max(6, round(13 * scale)), max(5, round(11 * scale)))
+        set_panel_layout(self.hero_layout, inset * 2, max(2, round(5 * scale)),
+                         scale=scale, compact_margins=(0, 0, 0, 2))
         self.profile_layout.setSpacing(max(2, round(6 * scale)))
         self.steps_layout.setSpacing(max(1, round(2 * scale)))
         self._apply_style()

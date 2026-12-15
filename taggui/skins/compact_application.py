@@ -1,8 +1,11 @@
 """The built-in Compact application skin."""
 
 from functools import lru_cache
+from pathlib import Path
 
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPalette
+from PySide6.QtWidgets import QAbstractButton, QProxyStyle, QStyle
 
 
 FONT = '"Segoe UI", "Inter", "Arial", sans-serif'
@@ -23,6 +26,121 @@ SELECTION = '#345371'
 BLUE = '#315c88'
 TEAL = '#26685f'
 RADIUS = 4
+ICONS = (Path(__file__).resolve().parents[1] / 'assets' / 'compact').as_posix()
+
+
+class CompactDockButtons(QObject):
+    """Give Qt and custom title bars the same button geometry and feedback."""
+
+    def apply(self, dock, compact):
+        for action in ('float', 'close'):
+            native = dock.property('skinNativeDockTitle')
+            if native:
+                button = dock.findChild(QAbstractButton, f'qt_dockwidget_{action}button')
+            else:
+                button = dock.header_actions[action]
+            if button is None:
+                continue
+            if compact:
+                if native:
+                    button._original_limits = (button.minimumSize(), button.maximumSize())
+                    button.setFixedSize(22, 22)
+                button.installEventFilter(self)
+            else:
+                button.removeEventFilter(self)
+            if not compact and hasattr(button, '_original_limits'):
+                minimum, maximum = button._original_limits
+                button.setMinimumSize(minimum)
+                button.setMaximumSize(maximum)
+                del button._original_limits
+            button.update()
+
+    def eventFilter(self, button, event):
+        if event.type() != QEvent.Type.Paint:
+            return False
+        with QPainter(button) as painter:
+            if button.isDown() or button.underMouse() or button.hasFocus():
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                painter.setPen(QColor(FOCUS) if button.hasFocus() else Qt.PenStyle.NoPen)
+                if button.isDown() or button.underMouse():
+                    painter.setBrush(QColor(128, 128, 128, 100 if button.isDown() else 60))
+                painter.drawRoundedRect(button.rect().toRectF().adjusted(.5, .5, -.5, -.5), 4, 4)
+            button.icon().paint(painter, button.rect().adjusted(5, 5, -5, -5))
+        return True
+
+
+class CompactWindowStyle(QProxyStyle):
+    """Draw the divider inside Qt's existing draggable separator."""
+
+    def drawPrimitive(self, element, option, painter, widget=None):
+        if element != QStyle.PrimitiveElement.PE_IndicatorDockWidgetResizeHandle:
+            return super().drawPrimitive(element, option, painter, widget)
+        rect = option.rect
+        if rect.width() > rect.height():
+            line = QRect(rect.left(), rect.center().y(), rect.width(), 1)
+        else:
+            line = QRect(rect.center().x(), rect.top(), 1, rect.height())
+        hovered = option.state & QStyle.StateFlag.State_MouseOver
+        painter.fillRect(line, QColor(FOCUS if hovered else DIVIDER))
+
+
+def apply_compact_header(dock, compact, floating):
+    """Keep the same interactive controls when switching skins or detaching a dock."""
+    if not compact and not hasattr(dock, '_original_header_layout'):
+        return
+    header = dock._title_widget.layout()
+    body = dock.widget().layout()
+    image_tags = dock.objectName() == 'image_tags_editor'
+    if not hasattr(dock, '_original_header_layout'):
+        dock._original_header_layout = (header.contentsMargins(), header.spacing(),
+                                        body.contentsMargins(), body.spacing())
+    margins, spacing, body_margins, body_spacing = dock._original_header_layout
+    if compact:
+        if image_tags and floating:
+            header.setContentsMargins(0, 0, 0, 0)
+        else:
+            header.setContentsMargins(6, 2, 4, 2)
+        header.setSpacing(2)
+        body.setContentsMargins(8, 5 if floating else 3, 8, 6)
+        body.setSpacing(5)
+    else:
+        header.setContentsMargins(margins)
+        header.setSpacing(spacing)
+        body.setContentsMargins(body_margins)
+        body.setSpacing(body_spacing)
+        del dock._original_header_layout
+    for action, button in dock.header_actions.items():
+        if not hasattr(button, '_original_header_style'):
+            button._original_header_style = (button.text(), button.icon(), button.iconSize(),
+                                             button.maximumSize(), button.styleSheet())
+        text, icon, size, maximum, style = button._original_header_style
+        if compact:
+            name = 'dock' if action == 'float' and floating else action
+            button.setText('')
+            button.setIcon(QIcon(f'{ICONS}/{name}.svg'))
+            button.setIconSize(QSize(12, 12) if action in ('float', 'close') else QSize(14, 14))
+            button.setMaximumSize(22, 22)
+            button.setStyleSheet(_HEADER_ACTION)
+        else:
+            button.setStyleSheet(style)
+            button.setMaximumSize(maximum)
+            button.setIconSize(size)
+            button.setIcon(icon)
+            button.setText(text)
+            del button._original_header_style
+    if image_tags:
+        dock.header_actions['close'].setVisible(not (compact and floating))
+
+
+_HEADER_ACTION = """
+    QPushButton {
+        background: transparent; border: 1px solid transparent; border-radius: 4px;
+        padding: 0; min-width: 20px; min-height: 20px; max-width: 20px; max-height: 20px;
+    }
+    QPushButton:hover { background: rgba(128,128,128,60); }
+    QPushButton:pressed { background: rgba(128,128,128,100); }
+    QPushButton:focus { border-color: #78a8e5; }
+"""
 
 _PALETTE_ROLES = {
     'window': QPalette.ColorRole.Window,
@@ -82,8 +200,9 @@ def _controls(scale, scope=''):
         ('QListView, QTreeView, QTableView', _ITEM_VIEW),
         ('QTreeView, QTableView', _text(body)),
         ('QTreeView::item, QTableView::item', 'padding: 2px 4px;'),
+        ('QTableCornerButton::section', f'background: {PANEL}; border: 0;'),
         ('QHeaderView::section',
-         f'{_text(max(9, body - 1))} color: {MUTED}; background: {PANEL};'
+         f'{_text(max(9, body - 1))} color: {MUTED}; font-weight: 600; background: {PANEL};'
          f' border: 0; border-bottom: 1px solid {BORDER}; padding: 3px 6px;'),
         ('QTabBar::tab',
          f'{_text(body)} color: {MUTED}; background: transparent; border: 0;'
@@ -140,10 +259,12 @@ _ROLE_RULES = {
          f'border-color: {FOCUS};'),
     ),
     'captioner': (
+        ('QLabel#autoCaptionerConsoleLabel', f'color: {MUTED}; font-weight: 600;'),
         ('QLabel[autoCaptionerFieldLabel="true"]', f'color: {TEXT}; font-weight: 500;'),
         ('QLabel#autoCaptionerStatus', f'color: {MUTED};'),
     ),
     'markings': (
+        ('QTableWidget#autoMarkingsClassTable', _ITEM_VIEW),
         ('QLabel#autoMarkingsSectionTitle', f'color: {TEXT}; font-weight: 600; letter-spacing: 0;'),
         ('QLabel#autoMarkingsSectionSubtitle, QLabel#autoMarkingsStatus', f'color: {MUTED};'),
         ('QFrame#autoMarkingsAdvancedPanel, QFrame#autoMarkingsRunPanel', _frame(SURFACE)),
@@ -151,6 +272,10 @@ _ROLE_RULES = {
         ('QTableWidget#autoMarkingsClassTable::item', 'padding: 2px 4px;'),
     ),
     'ideogram': (
+        ('QPushButton#ideogramCaptionSecondaryButton, QToolButton#ideogramCaptionMoreButton',
+         f'{_frame(BUTTON)} color: {TEXT};'),
+        ('QPushButton#ideogramCaptionSecondaryButton:checked',
+         f'{_frame(SELECTION, FOCUS)} color: {SELECTION_TEXT};'),
         ('QWidget#ideogramCaptionElementPanel', f'{_frame(SURFACE)} padding: 4px;'),
         ('QLabel#ideogramCaptionFile, QLabel#ideogramCaptionSectionLabel',
          f'color: {TEXT}; font-weight: 600;'),
@@ -158,7 +283,9 @@ _ROLE_RULES = {
          f'color: {MUTED};'),
     ),
     'pipelines': (
-        ('QFrame#pipelineHero, QFrame#pipelineRunPanel, QWidget#pipelineStepList', _frame(SURFACE)),
+        ('QFrame#pipelineHero', 'background: transparent; border: 0;'),
+        ('QFrame#pipelineRunPanel', _frame(SURFACE)),
+        ('QListWidget#pipelineStepList', _frame(FIELD)),
         ('QLabel#pipelineHeroTitle', f'color: {TEXT}; font-weight: 600; letter-spacing: 0;'),
         ('QLabel#pipelineHeroSubtitle, QLabel#pipelineStatus, QFrame#pipelineRunPanel QLabel',
          f'color: {MUTED};'),
@@ -177,19 +304,19 @@ _ROLE_RULES = {
         ('QToolButton:checked', f'background: {SELECTION}; color: {SELECTION_TEXT}; border-color: #6283a5;'),
     ),
     'quick-sort': (
+        ('QLabel#quickSortSectionTitle', f'color: {TEXT}; font-weight: 600;'),
+        ('QScrollArea#quickSortScroll, QWidget#qt_scrollarea_viewport', f'background: {PANEL};'),
         ('QFrame#quickSortSection, QFrame#quickSortMappingCard, QFrame#quickSortRunPanel', _frame(SURFACE)),
         ('QLabel#quickSortColumnLabel, QLabel#quickSortRunSummary, QLabel#quickSortMutedLabel',
          f'color: {MUTED};'),
     ),
     'quick-tags': (
+        ('QLabel#quickTagSectionTitle', f'color: {TEXT}; font-weight: 600;'),
         ('QDockWidget#quick_tag_panel', f'{_text(13)} font-weight: 600;'),
         ('QTableWidget', f'{_frame(FIELD)} gridline-color: {BORDER};'),
         ('QTableWidget::item:selected', f'background: {SELECTION}; color: {SELECTION_TEXT};'),
         ('QLabel#quickTagMutedLabel, QLabel#quickSortRunSummary', f'color: {MUTED};'),
         ('QPushButton#quickTagDockTitle', f'{_text(13)} color: {TEXT}; font-weight: 600;'),
-        ('QPushButton#quickTagDockButton',
-         f'background: transparent; border: 0; padding: 0; icon-size: 10px; color: {MUTED};'),
-        ('QPushButton#quickTagDockButton:hover', f'background: {HOVER};'),
     ),
 }
 
@@ -223,7 +350,7 @@ def _panel(surface, scale):
     if classic_captioner:
         surface = 'captioner'
     body = max(10, round(13 * scale))
-    caption = max(9, round(11 * scale))
+    caption = max(10, round(12 * scale))
     rules = [_controls(scale)]
     for widget in _SURFACES.get(surface, ()):
         rules.append(_rule(widget, f'background: {PANEL}; {_text(body)} color: {TEXT};'))
@@ -235,6 +362,9 @@ def _panel(surface, scale):
         rules.append(_rule(f'QPushButton#{button}, QToolButton#{button}',
                            f'{_text(body)} padding: 3px 7px; min-height: {max(13, round(16 * scale))}px;'
                            f' border-radius: {RADIUS}px;'))
+        if button != 'ideogramCaptionDangerButton':
+            rules.append(_rule(f'QPushButton#{button}:hover:!checked, QToolButton#{button}:hover:!checked',
+                               f'background: {HOVER}; border-color: {BORDER}; color: {TEXT};'))
     primary = _PANEL_PRIMARY.get(surface)
     if primary:
         rules.append(_primary(primary, _PRIMARY_BUTTONS[primary], scale, keep_height=classic_captioner))
@@ -250,6 +380,12 @@ def compact_stylesheet(surface, scale, palette):
     # Dock widgets can resolve palette() against a different, local palette.
     for name, role in _PALETTE_ROLES.items():
         color = palette.color(QPalette.ColorGroup.Active, role)
+        if role == QPalette.ColorRole.PlaceholderText:
+            # Some platform palettes supply translucent black even on dark surfaces.
+            text = palette.color(QPalette.ColorRole.Text)
+            base = palette.color(QPalette.ColorRole.Window)
+            color = QColor(*(round(0.65 * a + 0.35 * b)
+                             for a, b in zip(text.getRgb()[:3], base.getRgb()[:3])))
         name_format = QColor.NameFormat.HexRgb if color.alpha() == 255 else QColor.NameFormat.HexArgb
         rules = rules.replace(f'palette({name})', color.name(name_format))
     return rules
@@ -268,24 +404,21 @@ def _compact_rules(surface, scale):
             QListView[skinRole="browser-gallery"] {{ {_ITEM_VIEW} }}
             {native} {{
                 {_text(13)} font-weight: 600; color: {TEXT}; background: {PANEL};
+                titlebar-normal-icon: url("{ICONS}/float.svg");
+                titlebar-close-icon: url("{ICONS}/close.svg");
             }}
             {native}::title {{
-                background: {PANEL}; padding: 4px 8px; text-align: left;
-            }}
-            QDockWidget#ideogram_caption_editor::title {{
-                border-top: 1px solid {DIVIDER};
+                background: {PANEL}; padding: 4px 4px; text-align: left;
             }}
             {native}::close-button, {native}::float-button {{
-                width: 16px; height: 16px; border: 0; border-radius: 3px; padding: 1px;
+                subcontrol-origin: margin; subcontrol-position: top right; top: 2px;
+                position: absolute; width: 22px; height: 22px;
+                border: 0; border-radius: 4px; padding: 0;
             }}
-            {header} QPushButton[skinRole="dock-action"] {{
-                background: transparent; border: 0; border-radius: 3px; padding: 1px; icon-size: 10px;
-            }}
-            {native}::close-button:hover, {native}::float-button:hover,
-            {header} QPushButton[skinRole="dock-action"]:hover {{
-                background: {HOVER};
-            }}
-            {header} QCheckBox, {header} QPushButton[skinRole="dock-aux"] {{ {_text(13)} color: {TEXT}; }}
+            {native}::close-button {{ right: 4px; }}
+            {native}::float-button {{ right: 28px; }}
+            {header} QCheckBox {{ {_text(12)} color: {TEXT}; spacing: 5px; padding-right: 5px; }}
+            {header} QPushButton[skinRole="dock-aux"] {{ {_text(12)} color: {MUTED}; }}
             {body} QLabel[skinRole="count"],
             {browser_footer} QLabel[skinRole="count"] {{ {_text(12)} color: {MUTED}; }}
         """
@@ -310,8 +443,9 @@ def _compact_rules(surface, scale):
         return _rule('QPlainTextEdit', f'{_text(size)} {_frame(FIELD)} color: {TEXT};'
                      f' padding: 4px 6px; selection-background-color: {SELECTION}; selection-color: {SELECTION_TEXT};')
     if surface == 'caption-title':
-        return _rule('QPushButton', f'{_text(13)} color: {TEXT}; padding: 1px 2px;'
-                     ' font-weight: 600; min-height: 18px;')
+        return _rule('QPushButton', f'{_text(13)} color: {TEXT}; padding: 0 2px;'
+                     ' font-weight: 600; min-height: 20px;') + _rule(
+            'QPushButton:checked', f'border-bottom-color: {FOCUS};')
     if surface == 'tag-input':
         return '\n'.join((
             _rule('QLineEdit', f'{_text(13)} {_frame(FIELD)} color: {TEXT}; padding: 3px 6px; min-height: 16px;'),
@@ -323,7 +457,8 @@ def _compact_rules(surface, scale):
             'QComboBox', 'min-width: 56px; min-height: 16px; padding: 3px 4px;'
         )
     if surface == 'browser-filter':
-        return _rule('QLineEdit', f'{_text(13)} padding: 3px 6px; min-height: 16px;')
+        return _rule('QLineEdit', f'{_text(13)} padding: 3px 6px; min-height: 16px;'
+                     f' placeholder-text-color: {MUTED};')
     if surface == 'browser-tabs':
         return '\n'.join((
             _rule('QTabBar', f'{_text(13)} min-width: 142px;'),
