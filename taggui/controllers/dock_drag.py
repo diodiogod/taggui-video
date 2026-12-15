@@ -23,6 +23,7 @@ if sys.platform == 'win32':
 
 
 DOCK_DWELL_MS = 325
+DOCK_SWITCH_MS = 250
 DOCK_EDGE_ZONE = 14
 DOCK_TAB_ZONE = 48
 _GUIDE_REACH = 80
@@ -71,6 +72,7 @@ class _DockDrag:
     areas: Qt.DockWidgetArea
     native_offset: QPoint | None
     hovering: bool = False
+    preview_shown: bool = False
     ending: bool = False
 
 
@@ -252,11 +254,26 @@ class _DockGuides(_DockOverlay):
 
 
 class _DockPreview(_DockOverlay):
+    def __init__(self, window):
+        super().__init__(window)
+        self._pulse = QVariantAnimation(self, duration=200)
+        self._pulse.setStartValue(105)
+        self._pulse.setEndValue(55)
+        self._pulse.valueChanged.connect(lambda _: self.update())
+
+    def show_rect(self, rect, *, switching):
+        if switching and rect != self.geometry():
+            self._pulse.stop()
+            self._pulse.start()
+        self.setGeometry(rect)
+        self.show()
+        self.raise_()
+
     def paintEvent(self, event):
         painter = QPainter(self)
         color = QColor(_DOCK_ACCENT)
         painter.setPen(QPen(color, 3))
-        color.setAlpha(55)
+        color.setAlpha(self._pulse.currentValue() if self._pulse.state() == QVariantAnimation.Running else 55)
         painter.setBrush(color)
         painter.drawRect(self.rect().adjusted(2, 2, -3, -3))
 
@@ -316,7 +333,7 @@ class DockDragController(QObject):
         self._replaying = False
         self._guide_update = QTimer(self, singleShot=True, interval=16)
         self._guide_update.timeout.connect(self._show_guides)
-        self._dwell = QTimer(self, singleShot=True, interval=DOCK_DWELL_MS)
+        self._dwell = QTimer(self, singleShot=True)
         self._dwell.setTimerType(Qt.TimerType.PreciseTimer)
         self._dwell.timeout.connect(self._show_preview)
         self._native_poll = QTimer(self, interval=16)
@@ -558,11 +575,21 @@ class DockDragController(QObject):
             if event.button() == _MOUSE and self._client_title(obj, event.position().toPoint()):
                 self._begin(obj, event.globalPosition().toPoint())
         elif drag is not None and obj is drag.dock:
+            if kind == QEvent.Type.Move and drag.hovering and obj.isFloating():
+                # Windows already moved the frame. Only replay a move to Qt's
+                # dock layout once the user has paused over the next target.
+                return True
             if kind == QEvent.Type.NonClientAreaMouseButtonPress and drag.native_offset is not None:
                 return True  # The synchronous Windows caption press was already delivered.
             if kind == QEvent.Type.MouseMove and drag.native_offset is None:
                 if event.buttons() & _MOUSE:
-                    self.pointer_moved(event.globalPosition().toPoint())
+                    pos = event.globalPosition().toPoint()
+                    delta = pos - drag.position
+                    self.pointer_moved(pos)
+                    if drag.hovering:
+                        # Follow the pointer without asking Qt to pick a new slot.
+                        obj.move(obj.pos() + delta)
+                        return True
             elif kind == QEvent.Type.MouseButtonRelease and drag.native_offset is None:
                 if event.button() == _MOUSE:
                     self._end_input(event.globalPosition().toPoint())
@@ -573,16 +600,25 @@ class DockDragController(QObject):
                 return True  # Only the move loop's end may finish the native drag.
         return False
 
+    def _inside_preview(self, pos):
+        return (self.drag.hovering and self._preview is not None
+                and self._preview.isVisible() and self._preview.geometry().contains(pos))
+
     def pointer_moved(self, pos):
         drag = self.drag
         if drag is None or drag.ending or drag.position == pos:
             return
         drag.position = pos
+        # The narrow guide triggers docking. Once expanded, the entire
+        # insertion rectangle accepts the drop without another dwell.
+        if self._inside_preview(pos):
+            self._dwell.start(DOCK_SWITCH_MS)
+            return
         self._clear_preview()
         if ((pos - drag.press).manhattanLength() >= QApplication.startDragDistance()
                 or drag.native_offset is not None):
             self._queue_guides()
-            self._dwell.start()
+            self._dwell.start(DOCK_DWELL_MS)
 
     def _queue_guides(self):
         if not self._guide_update.isActive():
@@ -658,15 +694,19 @@ class DockDragController(QObject):
         if drag.position != pos:
             self.pointer_moved(pos)
             return
-        _workspace, targets = self._dock_targets(drag)
-        if not any(target.zone.contains(pos) for target in targets):
-            return
-        drag.dock.setAllowedAreas(drag.areas)
-        drag.hovering = True
+        if not drag.hovering:
+            _workspace, targets = self._dock_targets(drag)
+            if not any(target.zone.contains(pos) for target in targets):
+                return
+            drag.dock.setAllowedAreas(drag.areas)
+            drag.hovering = True
         self._update_qt_hover(drag)
         indicator = self.window.findChild(QRubberBand, 'qt_rubberband')
         if indicator is not None and indicator.isVisible():
             self._sync_preview(indicator)
+        elif self._preview is not None:
+            # Qt hides its indicator while animating to the new placement.
+            self._preview.hide()
 
     def _sync_preview(self, indicator):
         # Keep the exact Qt insertion rectangle visible over the dragged panel.
@@ -674,9 +714,9 @@ class DockDragController(QObject):
             self._preview = _DockPreview(self.window)
         if self._guides is not None:
             self._guides.hide()
-        self._preview.setGeometry(QRect(indicator.mapToGlobal(QPoint()), indicator.size()))
-        self._preview.show()
-        self._preview.raise_()
+        rect = QRect(indicator.mapToGlobal(QPoint()), indicator.size())
+        self._preview.show_rect(rect, switching=self.drag.preview_shown)
+        self.drag.preview_shown = True
 
     def _clear_preview(self):
         drag = self.drag
@@ -684,6 +724,7 @@ class DockDragController(QObject):
             self._preview.hide()
         if drag.hovering and isValid(drag.dock):
             drag.hovering = False
+            drag.preview_shown = False
             drag.dock.setAllowedAreas(_NO_AREAS)
             self._update_qt_hover(drag)
 
@@ -694,8 +735,12 @@ class DockDragController(QObject):
         self._guide_update.stop()
         if self._guides is not None:
             self._guides.hide()
-        if cancel or drag.position != pos or self._preview is None or self._preview.isHidden():
+        # A release can arrive before the last move. Also keep a stationary
+        # drop on the trigger when Qt places the preview just beside it.
+        if (cancel or self._preview is None or not self._preview.isVisible()
+                or (drag.position != pos and not self._inside_preview(pos))):
             self._clear_preview()
+        drag.position = pos
         return drag
 
     def _finish(self):
