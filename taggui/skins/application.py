@@ -157,8 +157,6 @@ class ApplicationSkinController(QObject):
         settings.change.connect(self._setting_changed)
         for dock in window.findChildren(QDockWidget, options=Qt.FindChildOption.FindDirectChildrenOnly):
             self.prepare_dock(dock)
-        for tabs in window.findChildren(QTabBar, options=Qt.FindChildOption.FindDirectChildrenOnly):
-            self._prepare_dock_tabs(tabs)
         window.installEventFilter(self)
         self._apply(settings.value(_SETTINGS_KEY, 'original', type=str))
 
@@ -179,8 +177,14 @@ class ApplicationSkinController(QObject):
 
     @staticmethod
     def _prepare_dock_tabs(tabs):
-        if not hasattr(tabs, '_application_skin_style'):
-            set_skin_stylesheet(tabs, tabs.styleSheet(), 'dock-tabs')
+        # Qt owns and reuses the dock bars. Their Python wrappers can be recreated.
+        original = tabs.property('originalDockTabStyle')
+        if original is None:
+            original = tabs.styleSheet()
+            tabs.setProperty('originalDockTabStyle', original)
+            tabs.setProperty('originalDockTabBase', tabs.drawBase())
+        tabs.setDrawBase(active_application_skin() != 'compact' and tabs.property('originalDockTabBase'))
+        set_skin_stylesheet(tabs, original, 'dock-tabs')
 
     @Slot(bool)
     def _header_state_changed(self, floating):
@@ -252,5 +256,7 @@ class ApplicationSkinController(QObject):
                 continue
             if hasattr(widget, '_panel_layout_metrics'):
                 _apply_panel_layout(widget, self.current_id)
-            if hasattr(widget, '_application_skin_style'):
+            if isinstance(widget, QTabBar) and widget.parentWidget() is self.window:
+                self._prepare_dock_tabs(widget)
+            elif hasattr(widget, '_application_skin_style'):
                 _apply_stylesheet(widget, skin)

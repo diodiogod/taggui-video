@@ -429,13 +429,31 @@ def _compact_rules(surface, scale):
         """
     if surface == 'dock-tabs':
         return f"""
-            QTabBar {{ background: {PANEL}; }}
-            QTabBar::tab {{
-                {_text(13)} background: {PANEL}; color: {MUTED};
-                border: 0; border-bottom: 2px solid transparent; padding: 4px 8px;
+            QTabBar {{
+                {_text(12)} font-weight: 500;
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 rgba(0,0,0,68), stop:0.08 rgba(0,0,0,30), stop:0.24 transparent);
             }}
-            QTabBar::tab:selected {{ color: {TEXT}; border-bottom-color: {FOCUS}; }}
-            QTabBar::tab:hover:!selected {{ background: {BUTTON}; }}
+            QTabBar::tab {{
+                background: transparent; color: {MUTED};
+                border: 0; border-bottom: 2px solid transparent; padding: 2px 6px;
+                border-bottom-left-radius: 4px; border-bottom-right-radius: 4px;
+            }}
+            QTabBar::tab:next-selected {{
+                background: qlineargradient(x1:1,y1:0,x2:0,y2:0,
+                    stop:0 rgba(0,0,0,78), stop:0.03 rgba(0,0,0,35), stop:0.09 transparent);
+            }}
+            QTabBar::tab:previous-selected {{
+                background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+                    stop:0 rgba(0,0,0,78), stop:0.03 rgba(0,0,0,35), stop:0.09 transparent);
+            }}
+            QTabBar::tab:selected {{
+                background: {PANEL}; color: {TEXT};
+                border-bottom-color: {FOCUS};
+            }}
+            QTabBar::tab:hover:!selected {{
+                color: {TEXT};
+            }}
         """
     if surface == 'tag-list':
         size = max(11, min(36, round(13 * scale)))
