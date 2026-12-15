@@ -505,6 +505,7 @@ class QuickSortPanel(QDockWidget):
         )
         content = QWidget()
         content.setObjectName("quickSortContent")
+        content.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         content_layout = QVBoxLayout(content)
         content_layout.setContentsMargins(0, 0, 0, 0)
         content_layout.setSpacing(9)
@@ -623,6 +624,7 @@ class QuickSortPanel(QDockWidget):
         qualifier_options_layout.setContentsMargins(0, 2, 0, 0)
         qualifier_options_layout.setSpacing(8)
         qualifier_form = QFormLayout()
+        self._qualifier_form = qualifier_form
         qualifier_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.qualifier_name_edit = QLineEdit()
         self.qualifier_name_edit.setPlaceholderText("Quality")
@@ -676,6 +678,7 @@ class QuickSortPanel(QDockWidget):
         destination_layout = QVBoxLayout()
         destination_layout.setSpacing(5)
         base_row = QHBoxLayout()
+        self._base_row = base_row
         base_label = QLabel("Move to")
         base_label.setToolTip(
             "Parent folder for the key folders. Empty means the active browser folder."
@@ -766,6 +769,7 @@ class QuickSortPanel(QDockWidget):
         run_layout.setContentsMargins(10, 9, 10, 10)
         run_layout.setSpacing(7)
         status_row = QHBoxLayout()
+        self._status_row = status_row
         self.validation_chip = QLabel("READY")
         self.validation_chip.setObjectName("quickSortValidationChip")
         self.summary_label = QLabel("Configure at least one destination")
@@ -1854,6 +1858,13 @@ class QuickSortPanel(QDockWidget):
         effective_height = self.height() / scale
         effective_width = self.width() / scale
         compact_width = effective_width < 360
+        narrow = effective_width < 250
+        direction = QHBoxLayout.Direction.TopToBottom if narrow else QHBoxLayout.Direction.LeftToRight
+        self._base_row.setDirection(direction)
+        self._status_row.setDirection(direction)
+        wrap = QFormLayout.RowWrapPolicy
+        for form in (self._qualifier_form, self.advanced_frame.layout()):
+            form.setRowWrapPolicy(wrap.WrapAllRows if compact_width else wrap.WrapLongRows)
         self.copy_profile_button.setText("…" if compact_width else "Copy")
         self.reset_progress_button.setText("Fresh" if compact_width else "Start fresh")
         self.destination_hint.setVisible(effective_width >= 500)

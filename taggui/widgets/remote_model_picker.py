@@ -3,7 +3,7 @@
 import json
 
 from PySide6.QtCore import QSignalBlocker, QUrl
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLineEdit, QPushButton, QToolTip, QWidget
+from PySide6.QtWidgets import QBoxLayout, QComboBox, QHBoxLayout, QLineEdit, QPushButton, QToolTip, QWidget
 
 from auto_captioning.remote_endpoints import first_model_catalog_url
 from utils.settings import settings
@@ -33,7 +33,6 @@ class RemoteModelPicker(QWidget):
         self.model_combo.setAccessibleName('API model name')
         self.setFocusProxy(self.model_combo)
         self.refresh_button = QPushButton('Loading…')
-        self.refresh_button.setMinimumWidth(self.refresh_button.sizeHint().width())
         self.refresh_button.setText('Refresh')
         self.refresh_button.setAccessibleName('Refresh remote models')
         self.refresh_button.setToolTip(self._REFRESH_HINT)
@@ -46,6 +45,16 @@ class RemoteModelPicker(QWidget):
         self.refresh_button.clicked.connect(self._refresh)
         endpoint_edit.currentTextChanged.connect(self._reset_catalog)
         api_key_edit.textChanged.connect(self._reset_catalog)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # Keep enough room to edit a model ID, even with the longer loading label.
+        button = self.refresh_button
+        metrics = button.fontMetrics()
+        needed = max(metrics.horizontalAdvance(label) for label in ('Loading…', 'Refresh'))
+        button.setMinimumWidth(min(self.width(), needed + 20))
+        inline = self.width() >= needed + 20 + self.layout().spacing() + metrics.horizontalAdvance('M' * 10)
+        self.layout().setDirection(QBoxLayout.LeftToRight if inline else QBoxLayout.TopToBottom)
 
     def _reset_catalog(self):
         reply, self._reply = self._reply, None

@@ -240,6 +240,7 @@ class FolderTreePanel(QDockWidget):
         set_panel_layout(layout, (6, 6, 6, 6), 5)
 
         actions = QHBoxLayout()
+        self._folder_actions = actions
         actions.setSpacing(4)
         self.up_button = QPushButton("↑")
         self.up_button.setToolTip("Show the parent folder without loading it")
@@ -313,6 +314,11 @@ class FolderTreePanel(QDockWidget):
         hint = super().minimumSizeHint()
         return QSize(0, hint.height())
 
+    def initial_width(self):
+        metrics = self.refresh_button.fontMetrics()
+        return max(300, sum(metrics.horizontalAdvance(text) + 20
+                            for text in ("↑", "Refresh", "+", "Rename", "Move", "×")) + 48)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         compact = self.width() < 275
@@ -320,6 +326,10 @@ class FolderTreePanel(QDockWidget):
         self.refresh_button.setText("↻" if compact else "Refresh")
         self.rename_button.setText("✎" if compact else "Rename")
         self.move_button.setText("→" if compact else "Move")
+        for index in range(self._folder_actions.count()):
+            button = self._folder_actions.itemAt(index).widget()
+            weight = 1 if compact else button.fontMetrics().horizontalAdvance(button.text()) + 20
+            self._folder_actions.setStretch(index, weight)
         self.rename_button.setVisible(not very_compact)
         self.move_button.setVisible(not very_compact)
         self.sort_button.setText("Quick Sort" if compact else "Use selected folder for Quick Sort")

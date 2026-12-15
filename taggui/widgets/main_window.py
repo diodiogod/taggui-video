@@ -841,6 +841,7 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea,
                            self.image_list)
         self.folder_tree_panel = FolderTreePanel(self)
+        self._folders_need_initial_layout = True
         self.addDockWidget(
             Qt.DockWidgetArea.LeftDockWidgetArea,
             self.folder_tree_panel,
@@ -1872,6 +1873,7 @@ class MainWindow(QMainWindow):
         )
         self._session_settings_set_value('geometry', self.saveGeometry())
         self._session_settings_set_value('window_state', self.saveState())
+        self._session_settings_set_value('folders_layout_initialized', not self._folders_need_initial_layout)
         self._session_settings_set_value('main_window_is_fullscreen', self.isFullScreen())
         self._session_settings_set_value('main_window_is_maximized', self.isMaximized())
         try:
@@ -11416,6 +11418,11 @@ class MainWindow(QMainWindow):
 
         if window_state_bytes:
             restored = self.restoreState(window_state_bytes)
+            if restored:
+                self._folders_need_initial_layout = (
+                    self.folder_tree_panel.isHidden()
+                    and not self._session_settings_value('folders_layout_initialized', False, value_type=bool)
+                )
             diagnostic_print(f"[RESTORE][Browser2] restoreState result={restored}", detail="verbose")
 
         if restore_secondary and self._secondary_browser is not None:
@@ -11570,6 +11577,7 @@ class MainWindow(QMainWindow):
 
         if self._default_window_state is not None:
             self.restoreState(self._default_window_state)
+            self._folders_need_initial_layout = True
             self._preserve_restored_dock_layout_until = time.time() + 4.0
 
         self.set_main_viewer_visible(True, save=True)
@@ -11603,6 +11611,22 @@ class MainWindow(QMainWindow):
                 for action in getattr(self.menu_manager, 'workspace_actions', {}).values():
                     action.setChecked(False)
                 workspace_group.setExclusive(True)
+
+    def set_folders_visible(self, visible: bool):
+        folder, images = self.folder_tree_panel, self.image_list
+        folder.setVisible(visible)
+        if not visible or not self._folders_need_initial_layout:
+            return
+        self._folders_need_initial_layout = False
+        if (folder.isFloating() or images.isFloating()
+                or self.dockWidgetArea(folder) != Qt.DockWidgetArea.LeftDockWidgetArea
+                or self.dockWidgetArea(images) != Qt.DockWidgetArea.LeftDockWidgetArea
+                or self.tabifiedDockWidgets(folder) or self.tabifiedDockWidgets(images)):
+            return
+        if not self._folder_panel_is_left_of_images():
+            self.splitDockWidget(folder, images, Qt.Orientation.Horizontal)
+        self.resizeDocks([folder, images], [folder.initial_width(), max(160, images.width())],
+                         Qt.Orientation.Horizontal)
 
     def _folder_panel_is_left_of_images(self) -> bool:
         folder = getattr(self, 'folder_tree_panel', None)
@@ -12072,12 +12096,8 @@ class MainWindow(QMainWindow):
             # Keep docking areas deterministic before visibility changes.
             self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, left_dock)
             self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, folder_dock)
-            if workspace_id == "folder_management":
-                self.splitDockWidget(
-                    folder_dock,
-                    left_dock,
-                    Qt.Orientation.Horizontal,
-                )
+            self.splitDockWidget(folder_dock, left_dock, Qt.Orientation.Horizontal)
+            self._folders_need_initial_layout = not visibility["folders"]
             for dock in right_docks:
                 self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
 
@@ -12198,7 +12218,7 @@ class MainWindow(QMainWindow):
                 self.folder_tree_panel.raise_()
                 self.resizeDocks(
                     [self.folder_tree_panel, self.image_list],
-                    [max(220, int(self.width() * 0.18)), max(320, int(self.width() * 0.28))],
+                    [max(folder_dock.initial_width(), int(self.width() * 0.18)), max(320, int(self.width() * 0.28))],
                     Qt.Orientation.Horizontal,
                 )
 

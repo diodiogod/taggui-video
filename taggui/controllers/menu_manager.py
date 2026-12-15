@@ -982,7 +982,7 @@ class MenuManager(QObject):
         self.toggle_image_list_action.triggered.connect(
             lambda is_checked: self.main_window.image_list.setVisible(is_checked))
         self.toggle_folder_tree_action.triggered.connect(
-            lambda checked: self.main_window.folder_tree_panel.setVisible(checked)
+            self.main_window.set_folders_visible
         )
         self.main_window.folder_tree_panel.visibilityChanged.connect(
             self.toggle_folder_tree_action.setChecked

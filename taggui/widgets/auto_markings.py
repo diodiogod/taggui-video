@@ -250,7 +250,7 @@ class MarkingSettingsForm(QWidget):
         self.setObjectName('autoMarkingsSettings')
         self.setMinimumSize(0, 0)
         self.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Ignored,
             QSizePolicy.Policy.Expanding,
         )
         root = QVBoxLayout(self)
@@ -269,6 +269,7 @@ class MarkingSettingsForm(QWidget):
         root.addWidget(model_subtitle)
 
         self.model_combo_box = MarkingModelComboBox(key='marking_model_id')
+        self.model_combo_box.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.model_combo_box.setPlaceholderText('Set marking model directory in "Settings..."')
         self.model_combo_box.activated.connect(self._on_model_activated)
         self.model_combo_box.currentTextChanged.connect(self._on_model_text_changed)
@@ -293,14 +294,16 @@ class MarkingSettingsForm(QWidget):
             'Rescan the auto-marking models directory'
         )
         self.rescan_models_button.clicked.connect(self.get_local_model_paths)
-        model_selector_layout.addWidget(self.rescan_models_button)
+        model_actions = QHBoxLayout()
+        model_actions.addWidget(self.rescan_models_button)
         self.scan_model_button = QToolButton()
         self.scan_model_button.setText("VT")
         self.scan_model_button.setToolTip(
             "Open the selected model hash on VirusTotal"
         )
         self.scan_model_button.clicked.connect(self.open_selected_model_on_virustotal)
-        model_selector_layout.addWidget(self.scan_model_button)
+        model_actions.addWidget(self.scan_model_button)
+        model_selector_layout.addLayout(model_actions)
         root.addWidget(model_selector)
         settings.change.connect(lambda key, value: self.get_local_model_paths()
             if key == 'marking_models_directory_path' else 0)
@@ -316,6 +319,7 @@ class MarkingSettingsForm(QWidget):
         class_header_layout.setContentsMargins(0, 5, 0, 0)
         class_header_layout.setSpacing(6)
         self.class_title_label = QLabel('CLASS MAPPING')
+        self.class_title_label.setWordWrap(True)
         self.class_title_label.setObjectName('autoMarkingsSectionTitle')
         class_header_layout.addWidget(self.class_title_label)
         class_header_layout.addStretch(1)
@@ -356,6 +360,8 @@ class MarkingSettingsForm(QWidget):
         self.toggle_advanced_settings_form_button.setObjectName(
             'autoMarkingsAdvancedToggle'
         )
+        self.toggle_advanced_settings_form_button.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.toggle_advanced_settings_form_button.setText('Advanced settings')
         self.toggle_advanced_settings_form_button.setCheckable(True)
         self.toggle_advanced_settings_form_button.setToolButtonStyle(
@@ -776,6 +782,12 @@ class AutoMarkings(QDockWidget):
         super().resizeEvent(event)
         self._update_primary_button_text()
         width = self.width()
+        row = self.marking_settings_form.model_selector_layout
+        row.setDirection(QHBoxLayout.Direction.TopToBottom if width < 230
+                         else QHBoxLayout.Direction.LeftToRight)
+        self.marking_settings_form.toggle_advanced_settings_form_button.setText(
+            'Advanced' if width < 200 else 'Advanced settings'
+        )
         self.marking_settings_form.reset_class_labels_button.setText(
             'Reset labels' if width >= 300 else 'Reset'
         )

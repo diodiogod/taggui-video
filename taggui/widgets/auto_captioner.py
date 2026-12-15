@@ -14,7 +14,7 @@ from PySide6.QtGui import (
     QPen,
     QIcon,
 )
-from PySide6.QtWidgets import (QAbstractScrollArea, QDockWidget, QFormLayout,
+from PySide6.QtWidgets import (QAbstractScrollArea, QBoxLayout, QDockWidget, QFormLayout,
                                QFrame, QHBoxLayout, QLabel, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
                                QMenu, QStyle, QTabWidget, QSizePolicy,
@@ -36,7 +36,7 @@ from auto_captioning.models_list import (
 )
 from models.image_batch import ImageBatchItem
 from models.image_list_model import ImageListModel
-from skins.application import set_panel_layout, set_skin_stylesheet
+from skins.application import active_application_skin, set_panel_layout, set_skin_stylesheet
 from utils.big_widgets import TallPushButton
 from utils.prompt_history import get_prompt_history
 from utils.field_history import get_field_history
@@ -178,11 +178,43 @@ class HorizontalLine(QFrame):
         self.setFrameShadow(QFrame.Shadow.Raised)
 
 
+class _FieldLabel(QLabel):
+    """Keep the full label available when only a single short line fits."""
+
+    def __init__(self, text):
+        super().__init__(text)
+        self.setToolTip(text)
+
+    def minimumSizeHint(self):
+        return QSize(0, self.sizeHint().height())
+
+    def paintEvent(self, event):
+        rect = self.contentsRect()
+        # A wrapped QFormLayout can give the label its full preferred width.
+        rect = rect.intersected(self.parentWidget().contentsRect().translated(-self.pos()))
+        text = self.fontMetrics().elidedText(self.text(), Qt.ElideRight, rect.width())
+        if text == self.text():
+            return super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setPen(self.palette().windowText().color())
+        painter.drawText(rect, self.alignment(), text)
+
+
+class _PairedFields(QWidget):
+    """Stack two labeled fields when their preferred widths no longer fit."""
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        layout = self.layout()
+        needed = 2 * max(layout.itemAt(i).sizeHint().width() for i in range(2)) + layout.spacing()
+        layout.setDirection(QBoxLayout.TopToBottom if self.width() < needed else QBoxLayout.LeftToRight)
+
+
 class SettingsSwitchCheckBox(SettingsBigCheckBox):
     def __init__(self, key: str, default: bool | None = None):
         super().__init__(key=key, default=default)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedSize(42, 24)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.setText('')
         self._is_pointer_pressed = False
         self.setStyleSheet(
@@ -191,7 +223,10 @@ class SettingsSwitchCheckBox(SettingsBigCheckBox):
         )
 
     def sizeHint(self):
-        return QSize(42, 24)
+        return QSize(32, 18) if active_application_skin() == 'compact' else QSize(42, 24)
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
 
     def mousePressEvent(self, event):
         if (event.button() == Qt.MouseButton.LeftButton
@@ -222,7 +257,8 @@ class SettingsSwitchCheckBox(SettingsBigCheckBox):
         border_color = QColor('#3b82f6' if on else '#4b5563')
         painter.setPen(QPen(border_color, 1))
         painter.setBrush(track_color)
-        painter.drawRoundedRect(rect, 12, 12)
+        radius = rect.height() / 2
+        painter.drawRoundedRect(rect, radius, radius)
 
         knob_size = rect.height() - 4
         knob_x = rect.left() + 2 if not on else rect.right() - knob_size - 2
@@ -901,7 +937,7 @@ class CaptionSettingsForm:
         layout.setAlignment(Qt.AlignmentFlag.AlignLeft)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8 if compact else 4)
-        label = QLabel(label_text)
+        label = _FieldLabel(label_text) if compact else QLabel(label_text)
         if compact:
             layout.addWidget(checkbox)
             layout.addWidget(label)
@@ -916,7 +952,7 @@ class CaptionSettingsForm:
         layout = QVBoxLayout(container)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
-        label = QLabel(label_text)
+        label = _FieldLabel(label_text)
         label.setProperty('autoCaptionerFieldLabel', True)
         layout.addWidget(label)
         layout.addWidget(widget)
@@ -929,7 +965,7 @@ class CaptionSettingsForm:
         right_label: str,
         right_widget: QWidget,
     ) -> QWidget:
-        container = QWidget()
+        container = _PairedFields()
         layout = QHBoxLayout(container)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
@@ -938,6 +974,11 @@ class CaptionSettingsForm:
         return container
 
     def _configure_compact_responsive_fields(self):
+        # Long model IDs and endpoint history must not set the width of the form.
+        if self.use_compact_style:
+            for combo in (self.remote_address_line_edit, self.output_format_combo_box,
+                          self.caption_position_combo_box, self.device_combo_box):
+                combo.setSizeAdjustPolicy(combo.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         responsive_widgets = [
             self.model_combo_box,
             self.remote_address_line_edit,
@@ -950,6 +991,8 @@ class CaptionSettingsForm:
             self.gpu_index_spin_box,
             self.caption_position_combo_box,
         ]
+        if self.use_compact_style:
+            responsive_widgets.extend((self.output_format_combo_box, self.api_timeout_spin_box))
         for widget in responsive_widgets:
             widget.setMinimumWidth(0)
             widget.setSizePolicy(
@@ -1021,7 +1064,7 @@ class CaptionSettingsForm:
         checkbox.setChecked(checked)
         if use_switch:
             layout.addWidget(checkbox)
-            layout.addWidget(QLabel(self.disable_thinking_label_text))
+            layout.addWidget(_FieldLabel(self.disable_thinking_label_text))
             layout.addStretch(1)
         else:
             layout.addWidget(QLabel(self.disable_thinking_label_text))
@@ -1149,15 +1192,22 @@ class CaptionSettingsForm:
     def _build_compact_general_form(self) -> QFormLayout:
         container = QWidget()
         form = self._make_form(wrap_all_rows=True)
+        form.setContentsMargins(0, 4, 2, 4)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         container.setLayout(form)
         self.basic_settings_form = form
-        form.addRow('Model', self._make_model_selector_row())
-        form.addRow('Output format', self.output_format_combo_box)
-        form.addRow('OAI Compatible Endpoint', self.remote_address_line_edit)
-        form.addRow('API Key', self.api_key_line_edit)
-        form.addRow('API Model Name', self.api_model_picker)
-        form.addRow('Max output tokens', self.api_max_tokens_spin_box)
-        form.addRow('Remote timeout', self.api_timeout_spin_box)
+        for text, field in (
+            ('Model', self._make_model_selector_row()),
+            ('Output format', self.output_format_combo_box),
+            ('OAI Compatible Endpoint', self.remote_address_line_edit),
+            ('API Key', self.api_key_line_edit),
+            ('API Model Name', self.api_model_picker),
+            ('Max output tokens', self.api_max_tokens_spin_box),
+            ('Remote timeout', self.api_timeout_spin_box),
+        ):
+            label = _FieldLabel(text)
+            label.setBuddy(field)
+            form.addRow(label, field)
         form.addRow(self.remote_structured_output_container)
         self.compact_video_controls_row = self._make_dual_field_row(
             'Video FPS',
@@ -1397,7 +1447,7 @@ class CaptionSettingsForm:
         page = QWidget()
         root_layout = QVBoxLayout(page)
         if layout_mode == AUTO_CAPTIONER_LAYOUT_MODE_COMPACT:
-            root_layout.setContentsMargins(8, 8, 8, 8)
+            root_layout.setContentsMargins(0, 8, 0, 8)
             root_layout.setSpacing(8)
 
         if layout_mode == AUTO_CAPTIONER_LAYOUT_MODE_CLASSIC:
@@ -1431,7 +1481,7 @@ class CaptionSettingsForm:
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         content_widget.setMinimumHeight(0)
         content_widget.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Ignored,
             QSizePolicy.Policy.Preferred,
         )
         scroll_area.setWidget(content_widget)
@@ -1440,9 +1490,10 @@ class CaptionSettingsForm:
     def _build_tabs(self) -> QTabWidget:
         tabs = QTabWidget()
         self.tabs_widget = tabs
+        tabs.setUsesScrollButtons(True)
         tabs.setMinimumHeight(0)
         tabs.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Ignored,
             QSizePolicy.Policy.Expanding,
         )
         tabs.setDocumentMode(True)
@@ -1491,7 +1542,7 @@ class CaptionSettingsForm:
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Preferred,
         )
-        advanced_layout.addWidget(self.advanced_settings_form_container)
+        advanced_layout.addWidget(self._wrap_tab_content(self.advanced_settings_form_container))
 
         self.wd_tagger_tab = QWidget()
         self.wd_tagger_tab.setMinimumHeight(0)
@@ -2151,6 +2202,7 @@ class AutoCaptioner(QDockWidget):
                 QSizePolicy.Policy.Expanding,
                 QSizePolicy.Policy.Ignored,
             )
+            settings_page.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             compact_content_scroll.setWidget(settings_page)
             root_layout.addWidget(self.start_cancel_button)
             root_layout.addWidget(self.progress_bar)

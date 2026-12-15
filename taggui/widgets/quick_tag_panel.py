@@ -315,12 +315,11 @@ class QuickTagPanel(QDockWidget):
         self.add_mapping_button = QPushButton("＋ Add tag shortcut")
         self.sort_mapping_button = QPushButton("A–Z")
         self.remove_mapping_button = QPushButton("Remove")
-        self.add_mapping_button.setMinimumWidth(104)
-        self.sort_mapping_button.setMinimumWidth(48)
+        self.add_mapping_button.setToolTip("Add tag shortcut")
         self.sort_mapping_button.setToolTip(
             "Reorder tag shortcuts alphabetically (your order is otherwise preserved)"
         )
-        self.remove_mapping_button.setMinimumWidth(64)
+        self.remove_mapping_button.setToolTip("Remove the selected shortcut")
         mapping_buttons.addWidget(self.add_mapping_button)
         mapping_buttons.addWidget(self.sort_mapping_button)
         mapping_buttons.addStretch(1)
@@ -373,6 +372,12 @@ class QuickTagPanel(QDockWidget):
         for widget in (self.refine_edit, self.insert_edit, self.remove_edit, self.advance_edit):
             widget.textChanged.connect(self._schedule_save)
         self.start_button.clicked.connect(self.start_quick_tag)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        narrow = self.width() < 260
+        self.add_mapping_button.setText("+" if narrow else "＋ Add tag shortcut")
+        self.remove_mapping_button.setText("−" if narrow else "Remove")
 
     def _apply_style(self):
         set_skin_stylesheet(self, """
